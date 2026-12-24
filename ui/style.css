@@ -140,6 +140,8 @@ dialog::backdrop,#shade {background:#050910ab;backdrop-filter:blur(3px)}
 #cancel,#confirm,[data-dismiss] {margin-left:auto}
 #content {margin:12px 0}
 #content p {color:var(--sub);margin-bottom:12px}
+.workflow {cursor:pointer;margin-bottom:12px}
+.workflow input {width:16px;height:16px;flex:none;margin:0;accent-color:var(--mint)}
 #content .conflict {white-space:pre-wrap;color:#ffc583}
 #content summary {cursor:pointer;margin-bottom:10px}
 #error {margin-bottom:10px}

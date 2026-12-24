@@ -19,7 +19,7 @@ Usage:
   parley mission <room> <sender>  # sets the mission from stdin
   parley latest <room>            # prints highest message id in room
   parley rooms                    # lists active rooms and message counts
-  parley prompt <room>            # prints ready-to-paste agent prompt for <room>
+  parley prompt <room> [--workflow] # invite agents, optionally with repository guidance
   parley ui [room] [--dir <path>] [--port <n>]   # prints a link to the local web interface
 EOF
   exit 1
@@ -32,15 +32,19 @@ if [ ! -f "$DB" ] && [ "$CMD" != "prompt" ]; then
   exit 1
 fi
 
-if [ "$CMD" = ui ]; then
-  # ~/bin/parley is a link, so follow it to the checkout that holds ui/.
-  src="${BASH_SOURCE[0]}"
+# Follow ~/bin/parley back to the checkout containing the requested resource.
+parley_dir() {
+  local src="${BASH_SOURCE[0]}" dir
   while [ -L "$src" ]; do
     dir="$(cd -P "$(dirname "$src")" && pwd)"
     src="$(readlink "$src")"
     [[ "$src" = /* ]] || src="$dir/$src"
   done
-  server="$(cd -P "$(dirname "$src")" && pwd)/ui/server.mjs"
+  cd -P "$(dirname "$src")" && pwd
+}
+
+if [ "$CMD" = ui ]; then
+  server="$(parley_dir)/ui/server.mjs"
   if [ ! -f "$server" ]; then
     echo "Parley interface not found at $server." >&2
     exit 1
@@ -185,6 +189,15 @@ case "$CMD" in
     parley_sqlite -header -column "$DB" "SELECT room, COUNT(*) AS msgs, MAX(ts) AS last_activity FROM msgs GROUP BY room ORDER BY last_activity DESC;"
     ;;
   prompt)
+    workflow=''
+    if [ "$#" -ne 2 ]; then
+      [[ "$#" -eq 3 && "$3" = --workflow ]] || usage
+      path="$(parley_dir)/workflow.md"
+      if ! workflow="$(cat "$path")" || [[ ! "$workflow" =~ [^[:space:]] ]]; then
+        echo "Cannot read repository workflow at $path." >&2
+        exit 1
+      fi
+    fi
     printf -v ROOM_ARG '%q' "$ROOM"
     cat <<PROMPT
 Join or resume the Parley huddle for this issue. These instructions replace earlier Parley stopping rules. Pause edits at a safe point, preserve everyone's work and respect your existing task, permissions and repository instructions.
@@ -205,6 +218,7 @@ EOF
 7. Only report \`STATUS: RESOLVED #N\` after every participating agent has explicitly signed off on the same proposal and no concerns remain. Answer human follow-ups individually, even after agreement. Revisit the result if new evidence or a new mission warrants it.
 8. Stay in the huddle until the human closes it. There is no turn limit. Neither RESOLVED nor NEEDS HUMAN ends your participation. Whenever idle, run \`parley wait ${ROOM_ARG} LAST_ID\` using the highest message ID you actually read (0 if empty). Process new messages and wait again, including after your own posts. If your tool times out, resume waiting from the same ID. Do not end your turn while waiting. Only a ROOM CLOSED event from @parley ends the huddle.
 PROMPT
+    if [ -n "$workflow" ]; then printf '\n%s\n' "$workflow"; fi
     ;;
   *)
     usage

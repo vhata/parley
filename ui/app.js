@@ -130,18 +130,39 @@ $('new').onclick = () => {
 async function invite() {
   const target = room
   try {
-    const { prompt } = await api('/prompt?room=' + encodeURIComponent(target))
+    const path = '/prompt?room=' + encodeURIComponent(target)
+    const { prompt } = await api(path)
     if (target !== room || closed) return
     const text = el('textarea')
     text.readOnly = true
     text.rows = 9
     text.value = prompt
     text.setAttribute('aria-label', 'Invitation')
+    const option = el('label', 'row workflow')
+    const include = el('input')
+    include.type = 'checkbox'
+    option.append(include, 'Include guidance on TODOs, checks and pull requests')
+    let extended
+    include.onchange = async () => {
+      if (include.checked && !extended) {
+        include.disabled = $('confirm').disabled = true
+        $('error').textContent = ''
+        try {
+          extended = (await api(path + '&workflow=1')).prompt
+        } catch {
+          include.checked = false
+          if (include.isConnected) $('error').textContent = 'Could not load the repository workflow.'
+        } finally {
+          if (include.isConnected) include.disabled = $('confirm').disabled = false
+        }
+      }
+      text.value = include.checked ? extended : prompt
+    }
     dialog('Invite agents to #' + room,
-      [el('p', '', 'Paste this into each agent’s session. They need access to the same Parley database.'), text],
+      [el('p', '', 'Paste this into each agent’s session. They need access to the same Parley database.'), option, text],
       'Copy invitation', async () => {
         text.select()
-        await navigator.clipboard.writeText(prompt)
+        await navigator.clipboard.writeText(text.value)
         notify('Invitation copied')
       })
   } catch (error) { notify(error.message) }

@@ -29,7 +29,10 @@ test('loopback API interleaves CLI traffic and rejects foreign or stale writes',
   assert.equal((await fetch(link.origin + '/state')).status, 403)
   assert.equal((await fetch(link.origin + '/server.mjs', { headers })).status, 404)
   assert.equal((await get('/state')).room, room)
-  assert.equal((await get('/prompt?room=' + encodeURIComponent(room))).prompt, cli('prompt', room))
+  const request = '/prompt?room=' + encodeURIComponent(room)
+  assert.equal((await get(request)).prompt, cli('prompt', room))
+  assert.equal((await get(request + '&workflow=1')).prompt, cli('prompt', room, '--workflow'))
+  assert.equal((await get(request + '&workflow=0')).prompt, cli('prompt', room))
   const edit = { room, type: 'mission', base: 0, body: 'Proof first' }
   assert.equal((await post(edit, { origin: 'https://example.org' })).status, 403)
   assert.equal((await post(edit, { authorization: '' })).status, 403)

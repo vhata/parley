@@ -92,7 +92,9 @@ const server = createServer(async (req, res) => {
     } else if (req.method === 'GET' && pathname === '/prompt') {
       const cli = fileURLToPath(new URL('../parley', import.meta.url))
       const room = validateRoom(searchParams.get('room'))
-      const { stdout } = await promisify(execFile)(cli, ['prompt', room], { timeout: 3000 })
+      const args = ['prompt', room]
+      if (searchParams.get('workflow') === '1') args.push('--workflow')
+      const { stdout } = await promisify(execFile)(cli, args, { timeout: 3000 })
       data = { prompt: stdout }
     } else if (req.method === 'POST' && pathname === '/post') {
       data = db.post(await readPost(req))

@@ -129,6 +129,20 @@ for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOS
   grep -Fq "$phrase" <<< "$prompt"
 done
 
+# The optional guidance comes from the installation, never the target project.
+plain="$("$cli" prompt "$room")"
+[[ "$plain" != *'Repository workflow'* ]]
+printf -v quoted '%q' "$room"
+[[ "$plain" = *"parley read $quoted 0"* ]]
+printf 'wrong project\n' > "$scratch/workflow.md"
+extended="$(cd "$scratch" && PARLEY_DB="$scratch/missing.db" "$cli" prompt "$room" --workflow)"
+[[ "$extended" = "$plain"$'\n\n'"$(cat workflow.md)" ]]
+for phrase in 'TODO.md' 'Ready' 'Blocked' 'draft pull request' 'independent review' 'checks'; do
+  grep -Fq "$phrase" workflow.md
+done
+expect_failure "$cli" prompt demo --unknown
+expect_failure "$cli" prompt demo --workflow extra
+
 # The mission lives in the existing log, so a database made by setup alone works.
 [[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" \
   "SELECT group_concat(name, ',') FROM pragma_table_info('msgs');")" = id,room,sender,body,ts ]]
@@ -177,6 +191,12 @@ console.log(JSON.stringify({ db: process.env.PARLEY_DB, args: process.argv.slice
 JS
 ln -s ../app/parley "$scratch/links/parley"
 ln -s "$scratch/links/parley" "$scratch/chained"
+[[ "$("$scratch/chained" prompt demo)" = "$prompt" ]]
+if "$scratch/chained" prompt demo --workflow > "$scratch/out" 2> "$scratch/err"; then exit 1; fi
+[[ ! -s "$scratch/out" ]]
+grep -Fq 'workflow.md' "$scratch/err"
+cp workflow.md "$scratch/app/"
+[[ "$("$scratch/chained" prompt "$room" --workflow)" = "$extended" ]]
 # Older Node installs still run the rest of the suite.
 if node -e 'require("node:sqlite")' >/dev/null 2>&1; then
   started="$("$scratch/chained" ui "$plan" --dir "$real" --port 0)"
