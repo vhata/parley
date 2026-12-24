@@ -72,8 +72,11 @@ sections, **Blocked** and **Ready**, and every entry has this shape:
 `Source` and `Acceptance` are required and may not be blank. `Blocked by`
 is required under Blocked and forbidden under Ready. Write these three
 fields exactly as shown: two spaces, a dash, the name with its capitals,
-a colon and one space. Any other spelling of them is rejected, so that a
-blocker cannot hide from the check. Other lines indented under an entry
+a colon and a space. The check rejects a line that begins with one of the
+three names in other capitals, at another indentation, with another list
+marker or none, or with different spacing inside the name or round the
+colon, so that a blocker written that way cannot pass as evidence. It
+does not parse Markdown beyond that. Other lines indented under an entry
 are free-form evidence, and nothing else may appear in a section. `./todo-check.sh` enforces this and runs in the gate.
 
 - Before you stop to ask a question, ask whether it belongs here instead.

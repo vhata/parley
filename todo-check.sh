@@ -29,7 +29,7 @@ check() {
       finish()
       entry = 1
       if (section == "") { fail("entry before the first section"); next }
-      if ($0 !~ /^- `[a-z0-9]+(-[a-z0-9]+)*`: \*\*[^*]*[A-Za-z0-9][^*]*\*\*/) { fail("entry must start with - `kebab-id`: **Outcome.**"); next }
+      if ($0 !~ /^- `[a-z0-9]+(-[a-z0-9]+)*`: \*\*[^*]*[^* \t][^*]*\*\*/) { fail("entry must start with - `kebab-id`: **Outcome.**"); next }
       id = $0; sub(/^- `/, "", id); sub(/`.*$/, "", id)
       if (ids[id]++) fail("duplicate id " id)
       source = acceptance = blocked = 0
@@ -42,8 +42,8 @@ check() {
     !/^  / { fail("indent lines under an entry with at least two spaces"); next }
     /^[ \t]+[-*+] `[^`]*`:/ { fail("an entry starts at the margin"); next }
     # A reserved field in any other spelling would slip past the rules below.
-    tolower($0) ~ /^[ \t]*([-*+][ \t]*)?(source|acceptance|blocked by)[ \t]*:/ {
-      if ($0 !~ /^  - (Source|Acceptance|Blocked by): .*[A-Za-z0-9]/) { fail("write the field as two spaces, then - Name: value"); next }
+    tolower($0) ~ /^[ \t]*([-*+][ \t]*)?(source|acceptance|blocked[ \t]+by)[ \t]*:/ {
+      if ($0 !~ /^  - (Source|Acceptance|Blocked by): [ \t]*[^ \t]/) { fail("write the field as two spaces, then - Name: value"); next }
     }
     /^  - Source: / { source = 1 }
     /^  - Acceptance: / { acceptance = 1 }
@@ -129,12 +129,13 @@ try 'blocker with another marker' fail "$ready"$'  * Blocked by: someone'
 try 'blocker with no marker' fail "$ready"$'  Blocked by: someone'
 try 'blocker with a space before the colon' fail "$ready"$'  - Blocked by : someone'
 try 'blocker with no space after the colon' fail "$ready"$'  - Blocked by:someone'
+try 'blocker with two spaces in its name' fail "$ready"$'  - Blocked  by: someone'
+try 'blocker with a tab in its name' fail "$ready"$'  - Blocked\tby: someone'
+try 'value in another script' pass $'## Blocked\n## Ready\n- `x`: **\xc3\x89t\xc3\xa9.**\n  - Source: \xe6\x9d\xb1\xe4\xba\xac\n  - Acceptance: \xc3\xa9'
 try 'source in lower case' fail $'## Blocked\n## Ready\n- `x`: **Do it.**\n  - source: here\n  - Acceptance: done'
 try 'indented entry hidden under another' fail "$ready"$'  - `y`: **Another.**\n  - Blocked by: someone'
 try 'line indented by one space' fail "$ready"$' stray'
 try 'line indented by a tab' fail "$ready"$'\tstray'
-try 'punctuation as a value' fail $'## Blocked\n## Ready\n- `x`: **Do it.**\n  - Source: ...\n  - Acceptance: done'
-try 'punctuation as an outcome' fail $'## Blocked\n## Ready\n- `x`: **...**\n  - Source: here\n  - Acceptance: done'
 try 'field names inside evidence text' pass "$ready"$'  - Notes: the Source: line and Blocked by: lines are described in AGENTS.md'
 try 'free-form evidence lines' pass "## Blocked
 ## Ready
