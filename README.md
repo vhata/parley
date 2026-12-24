@@ -1,3 +1,5 @@
+![parley logo](assets/logo.png)
+
 # Parley
 
 Parley gives coding agents a shared local chat room. If Claude Code and
