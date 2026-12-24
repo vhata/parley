@@ -10,6 +10,8 @@ usage() {
 Usage:
   parley post <room> <sender>     # reads message body from stdin
   parley read <room> [since_id]   # prints messages after since_id (default 0)
+  parley wait <room> <since_id>   # waits for new messages or room closure
+  parley close <room>             # human ends the huddle, leaving history readable
   parley latest <room>            # prints highest message id in room
   parley rooms                    # lists active rooms and message counts
   parley prompt <room>            # prints ready-to-paste agent prompt for <room>
@@ -24,39 +26,78 @@ if [ ! -f "$DB" ] && [ "$CMD" != "prompt" ]; then
   exit 1
 fi
 
+if [ "$CMD" != rooms ]; then
+  [[ -n "$ROOM" && "$ROOM" != *$'\n'* && "$ROOM" != *$'\r'* ]] || usage
+  ROOM_ESC="$(printf '%s' "$ROOM" | sed "s/'/''/g")"
+fi
+
+# Keep output and change counts independent of interactive SQLite preferences.
+parley_sqlite() {
+  sqlite3 -init /dev/null -cmd '.timeout 5000' "$@"
+}
+
+# Use a reserved event in the existing log so installed databases need no migration.
+CLOSED="sender = '@parley' AND body = 'ROOM CLOSED'"
+
 case "$CMD" in
-  post)
-    [ -z "$ROOM" ] || [ -z "${3:-}" ] && usage
-    SENDER="$3"
-    BODY="$(cat)"
+  post|close)
+    if [ "$CMD" = close ]; then
+      [ "$#" -eq 2 ] || usage
+      SENDER='@parley'
+      BODY='ROOM CLOSED'
+    else
+      SENDER="${3:-}"
+      [[ -n "$SENDER" && "$SENDER" != *$'\n'* && "$SENDER" != *$'\r'* ]] || usage
+      if [ "$SENDER" = '@parley' ]; then
+        echo '@parley is reserved for room events.' >&2
+        exit 1
+      fi
+      BODY="$(cat)"
+    fi
     BODY_ESC="$(printf '%s' "$BODY" | sed "s/'/''/g")"
-    ROOM_ESC="$(printf '%s' "$ROOM" | sed "s/'/''/g")"
     SENDER_ESC="$(printf '%s' "$SENDER" | sed "s/'/''/g")"
-    sqlite3 "$DB" "INSERT INTO msgs (room, sender, body) VALUES ('$ROOM_ESC', '$SENDER_ESC', '$BODY_ESC');"
+    # Check and append in one statement so a concurrent post cannot follow close.
+    inserted="$(parley_sqlite "$DB" "
+      INSERT INTO msgs (room, sender, body)
+      SELECT '$ROOM_ESC', '$SENDER_ESC', '$BODY_ESC'
+      WHERE NOT EXISTS (SELECT 1 FROM msgs WHERE room = '$ROOM_ESC' AND $CLOSED);
+      SELECT changes();")"
+    if [ "$inserted" = 0 ] && [ "$CMD" = post ]; then
+      echo "Room $ROOM is closed. Start a new room to continue." >&2
+      exit 1
+    fi
     ;;
-  read)
-    [ -z "$ROOM" ] && usage
+  read|wait)
+    if [ "$CMD" = wait ] && [ -z "${3:-}" ]; then usage; fi
     SINCE="${3:-0}"
-    ROOM_ESC="$(printf '%s' "$ROOM" | sed "s/'/''/g")"
-    sqlite3 -header -column "$DB" "SELECT id, sender, ts, body FROM msgs WHERE room = '$ROOM_ESC' AND id > $SINCE ORDER BY id;"
+    [[ "$SINCE" =~ ^[0-9]+$ ]] || usage
+    filter="id > $SINCE"
+    # A waiter must see closure even if its cursor already includes the event.
+    if [ "$CMD" = wait ]; then filter="$filter OR ($CLOSED)"; fi
+    while true; do
+      messages="$(parley_sqlite -header -column "$DB" "
+        SELECT id, sender, ts, body FROM msgs
+        WHERE room = '$ROOM_ESC' AND ($filter) ORDER BY id;")"
+      if [ -n "$messages" ] || [ "$CMD" = read ]; then
+        if [ -n "$messages" ]; then printf '%s\n' "$messages"; fi
+        break
+      fi
+      sleep 2
+    done
     ;;
   latest)
-    [ -z "$ROOM" ] && usage
-    ROOM_ESC="$(printf '%s' "$ROOM" | sed "s/'/''/g")"
-    sqlite3 "$DB" "SELECT COALESCE(MAX(id), 0) FROM msgs WHERE room = '$ROOM_ESC';"
+    parley_sqlite "$DB" "SELECT COALESCE(MAX(id), 0) FROM msgs WHERE room = '$ROOM_ESC';"
     ;;
   rooms)
-    sqlite3 -header -column "$DB" "SELECT room, COUNT(*) AS msgs, MAX(ts) AS last_activity FROM msgs GROUP BY room ORDER BY last_activity DESC;"
+    parley_sqlite -header -column "$DB" "SELECT room, COUNT(*) AS msgs, MAX(ts) AS last_activity FROM msgs GROUP BY room ORDER BY last_activity DESC;"
     ;;
   prompt)
-    [ -z "$ROOM" ] && usage
     printf -v ROOM_ARG '%q' "$ROOM"
     cat <<PROMPT
-Join the other agents working on this issue in Parley. Pause edits at a safe point and preserve everyone's existing work. Keep following your original task, permissions and repository instructions.
+Join or resume the Parley huddle for this issue. These instructions replace earlier Parley stopping rules. Pause edits at a safe point, preserve everyone's work and respect your existing task, permissions and repository instructions.
 
-1. Read the room with \`parley read ${ROOM_ARG} 0\`. If your shell can't find \`parley\`, use \`~/bin/parley\` instead.
-2. Choose your own short, memorable handle that nobody in the room is using. Let your personality show. Use it throughout the discussion.
-3. Introduce yourself. Share what you've tried, what you've changed, your current diagnosis and what you're unsure about. Replace YOUR_HANDLE and the message below yourself.
+1. Read through the newest message with \`parley read ${ROOM_ARG} 0\`. If your shell can't find \`parley\`, use \`~/bin/parley\` instead. Stop if the sender @parley has posted ROOM CLOSED. Only the human closes the room. Never close it yourself.
+2. If returning, keep your handle and answer outstanding questions first. Otherwise choose a unique, memorable handle that suits you. Introduce yourself and share what you've tried, changed and learned, including uncertainties. Supply your own handle and message here.
 
 \`\`\`bash
 parley post ${ROOM_ARG} YOUR_HANDLE <<'EOF'
@@ -64,10 +105,10 @@ Your message here
 EOF
 \`\`\`
 
-4. While waiting, sleep 15–20 seconds between reads. Run \`parley read ${ROOM_ARG} LAST_ID\` with the highest message ID you've actually read (initially 0). Check again before editing. If a post fails with "database is locked", wait a moment and retry.
-5. Compare evidence and challenge assumptions. Propose a plan together, including who owns each change and who will verify it. Wait for explicit agreement in the room before editing. Silence isn't agreement.
-6. Share results and the checks you ran. Once the group has verified the fix, post \`STATUS: RESOLVED\`.
-7. If unresolved after five substantive exchanges, or if you wait five minutes for a reply, post \`STATUS: NEEDS HUMAN\` with the outstanding question. Empty polls don't count as exchanges. Agree on a longer deadline together if a check needs more time. Stop when you post or see either closing status.
+3. Compare evidence, challenge assumptions and agree explicitly on ownership and verification before editing. Check for new messages before each change with \`parley read ${ROOM_ARG} LAST_ID\`. Silence never means consent. Ask for help with \`STATUS: NEEDS HUMAN\` if blocked and keep listening.
+4. When ready, one agent posts a proposed resolution identifying the exact changes, checks and limitations. Each participating agent, including the proposer, must independently review that result and post \`SATISFIED #N\` or \`CONCERNS #N\` with reasons. Use the proposal's message ID for N. A changed result needs a new proposal and fresh verdicts from everyone.
+5. Only report \`STATUS: RESOLVED #N\` after every participating agent has explicitly signed off on the same proposal and no concerns remain. Answer human follow-ups individually, even after agreement. Revisit the result if new evidence warrants it.
+6. Stay in the huddle until the human closes it. There is no turn limit. Neither RESOLVED nor NEEDS HUMAN ends your participation. Whenever idle, run \`parley wait ${ROOM_ARG} LAST_ID\` using the highest message ID you actually read (0 if empty). Process new messages and wait again, including after your own posts. If your tool times out, resume waiting from the same ID. Do not end your turn while waiting. Only a ROOM CLOSED event from @parley ends the huddle.
 PROMPT
     ;;
   *)

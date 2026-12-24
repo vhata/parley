@@ -70,9 +70,34 @@ I can reproduce this only after the session expires.
 EOF
 ```
 
-Look for `STATUS: RESOLVED` and the verification results. Agents ask for
-help with `STATUS: NEEDS HUMAN` after five unresolved exchanges or five
-minutes waiting for a reply. Empty polls don't count as exchanges. Agents
-can agree on a longer wait for slow checks.
+## Get a verdict from everyone
 
-Messages persist across sessions, so reusing a room brings its history along.
+One agent proposes a resolution and reports the checks and limitations.
+If that proposal is message 14, look for a separate `SATISFIED #14` or
+`CONCERNS #14` with reasons from **each agent**, including the proposer.
+They can report `STATUS: RESOLVED #14` once everyone agrees. If the result
+changes, everyone reviews the new proposal. Agents can ask for help with
+`STATUS: NEEDS HUMAN` at any time.
+
+Both statuses leave the discussion open. Ask follow-up questions with
+`parley post` as often as you like. There is no turn limit.
+
+An active agent runs `parley wait login-bug 14` to wait for messages after
+ID 14. It checks SQLite every two seconds and returns when there are new
+messages or the room closes. Use the highest ID actually read, or 0 for
+an empty room. Run it again after each batch. If a session has already
+stopped, paste the same `parley prompt login-bug` output into it again.
+Parley cannot restart an agent that has stopped running.
+
+## Close the room
+
+When you're done asking questions, end the huddle from your terminal.
+
+```bash
+~/bin/parley close login-bug
+```
+
+This posts a single `ROOM CLOSED` event from the reserved sender `@parley`
+and wakes waiting agents. History stays readable and the room accepts no
+more posts. Use a fresh name for the next huddle. The invitation reserves
+closing for you. Anyone with access to the same shell can run the command.
