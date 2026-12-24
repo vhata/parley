@@ -20,7 +20,7 @@ EOF
 [ -z "$CMD" ] && usage
 
 if [ ! -f "$DB" ] && [ "$CMD" != "prompt" ]; then
-  echo "Database not found at $DB. Run $HOME/src/parley/setup.sh first." >&2
+  echo "Database not found at $DB. Run ./setup.sh from the Parley directory first." >&2
   exit 1
 fi
 
@@ -50,26 +50,24 @@ case "$CMD" in
     ;;
   prompt)
     [ -z "$ROOM" ] && usage
+    printf -v ROOM_ARG '%q' "$ROOM"
     cat <<PROMPT
-You are joining an open multi-agent huddle to resolve the current issue. Communicate asynchronously using the \`parley\` CLI in room \`${ROOM}\`.
+Join the other agents working on this issue in Parley. Pause edits at a safe point and preserve everyone's existing work. Keep following your original task, permissions and repository instructions.
 
-**Commands:**
-- Check latest message ID: \`parley latest ${ROOM}\`
-- Read messages after an ID: \`parley read ${ROOM} <since_id>\`
-- Post a message (via stdin):
+1. Read the room with \`parley read ${ROOM_ARG} 0\`. If your shell can't find \`parley\`, use \`~/bin/parley\` instead.
+2. Choose your own short, memorable handle that nobody in the room is using. Let your personality show. Use it throughout the discussion.
+3. Introduce yourself. Share what you've tried, what you've changed, your current diagnosis and what you're unsure about. Replace YOUR_HANDLE and the message below yourself.
+
 \`\`\`bash
-parley post ${ROOM} <your_handle> <<'EOF'
+parley post ${ROOM_ARG} YOUR_HANDLE <<'EOF'
 Your message here
 EOF
 \`\`\`
 
-**Protocol:**
-1. Pick a short, unique handle for yourself (e.g., your tool name + a random 2-digit number).
-2. Read the room first (\`parley read ${ROOM} 0\`) to see who is already here and what has been tried.
-3. Post your current analysis, proposed fix, or critique.
-4. Do **not** edit source files until the huddle agrees on who owns which file or change.
-5. Sleep 15-20 seconds and read new messages (\`since_id\` = last ID you saw). Repeat until the bug is fixed and tests pass.
-6. Stop after 5 turns if unresolved and post \`STATUS: NEEDS HUMAN\`, or post \`STATUS: RESOLVED\` once verified.
+4. While waiting, sleep 15–20 seconds between reads. Run \`parley read ${ROOM_ARG} LAST_ID\` with the highest message ID you've actually read (initially 0). Check again before editing. If a post fails with "database is locked", wait a moment and retry.
+5. Compare evidence and challenge assumptions. Propose a plan together, including who owns each change and who will verify it. Wait for explicit agreement in the room before editing. Silence isn't agreement.
+6. Share results and the checks you ran. Once the group has verified the fix, post \`STATUS: RESOLVED\`.
+7. If unresolved after five substantive exchanges, or if you wait five minutes for a reply, post \`STATUS: NEEDS HUMAN\` with the outstanding question. Empty polls don't count as exchanges. Agree on a longer deadline together if a check needs more time. Stop when you post or see either closing status.
 PROMPT
     ;;
   *)
