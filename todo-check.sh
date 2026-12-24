@@ -29,7 +29,7 @@ check() {
       finish()
       entry = 1
       if (section == "") { fail("entry before the first section"); next }
-      if ($0 !~ /^- `[a-z0-9]+(-[a-z0-9]+)*`: \*\*[^* ][^*]*\*\*/) { fail("entry must start with - `kebab-id`: **Outcome.**"); next }
+      if ($0 !~ /^- `[a-z0-9]+(-[a-z0-9]+)*`: \*\*[^* \t][^*]*\*\*/) { fail("entry must start with - `kebab-id`: **Outcome.**"); next }
       id = $0; sub(/^- `/, "", id); sub(/`.*$/, "", id)
       if (ids[id]++) fail("duplicate id " id)
       source = acceptance = blocked = 0
@@ -104,11 +104,9 @@ try 'entry outside a section' fail "$good
 ## Ready"
 try 'blank source' fail $'## Blocked\n## Ready\n- `x`: **Do it.**\n  - Source:   \n  - Acceptance: done'
 try 'blank acceptance' fail $'## Blocked\n## Ready\n- `x`: **Do it.**\n  - Source: here\n  - Acceptance:\t'
-try 'blank blocker' fail "## Blocked
-$good
-  - Blocked by:  
-## Ready"
+try 'blank blocker' fail $'## Blocked\n'"$good"$'\n  - Blocked by:  \n## Ready'
 try 'blank outcome' fail $'## Blocked\n## Ready\n- `x`: ** **\n  - Source: here\n  - Acceptance: done'
+try 'tab as outcome' fail $'## Blocked\n## Ready\n- `x`: **\t**\n  - Source: here\n  - Acceptance: done'
 try 'other list marker' fail $'## Blocked\n## Ready\n* malformed item'
 try 'prose in a section' fail $'## Blocked\n## Ready\nSome stray text.'
 try 'field with no entry' fail $'## Blocked\n## Ready\n  - Source: nowhere'
