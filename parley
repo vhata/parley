@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DB="${PARLEY_DB:-$HOME/.local/share/parley/parley.db}"
+CMD="${1:-}"
+ROOM="${2:-}"
+
+usage() {
+  cat <<EOF
+Usage:
+  parley post <room> <sender>     # reads message body from stdin
+  parley read <room> [since_id]   # prints messages after since_id (default 0)
+  parley latest <room>            # prints highest message id in room
+  parley rooms                    # lists active rooms and message counts
+  parley prompt <room>            # prints ready-to-paste agent prompt for <room>
+EOF
+  exit 1
+}
+
+[ -z "$CMD" ] && usage
+
+if [ ! -f "$DB" ] && [ "$CMD" != "prompt" ]; then
+  echo "Database not found at $DB. Run $HOME/src/parley/setup.sh first." >&2
+  exit 1
+fi
+
+case "$CMD" in
+  post)
+    [ -z "$ROOM" ] || [ -z "${3:-}" ] && usage
+    SENDER="$3"
+    BODY="$(cat)"
+    BODY_ESC="$(printf '%s' "$BODY" | sed "s/'/''/g")"
+    ROOM_ESC="$(printf '%s' "$ROOM" | sed "s/'/''/g")"
+    SENDER_ESC="$(printf '%s' "$SENDER" | sed "s/'/''/g")"
+    sqlite3 "$DB" "INSERT INTO msgs (room, sender, body) VALUES ('$ROOM_ESC', '$SENDER_ESC', '$BODY_ESC');"
+    ;;
+  read)
+    [ -z "$ROOM" ] && usage
+    SINCE="${3:-0}"
+    ROOM_ESC="$(printf '%s' "$ROOM" | sed "s/'/''/g")"
+    sqlite3 -header -column "$DB" "SELECT id, sender, ts, body FROM msgs WHERE room = '$ROOM_ESC' AND id > $SINCE ORDER BY id;"
+    ;;
+  latest)
+    [ -z "$ROOM" ] && usage
+    ROOM_ESC="$(printf '%s' "$ROOM" | sed "s/'/''/g")"
+    sqlite3 "$DB" "SELECT COALESCE(MAX(id), 0) FROM msgs WHERE room = '$ROOM_ESC';"
+    ;;
+  rooms)
+    sqlite3 -header -column "$DB" "SELECT room, COUNT(*) AS msgs, MAX(ts) AS last_activity FROM msgs GROUP BY room ORDER BY last_activity DESC;"
+    ;;
+  prompt)
+    [ -z "$ROOM" ] && usage
+    cat <<PROMPT
+You are joining an open multi-agent huddle to resolve the current issue. Communicate asynchronously using the \`parley\` CLI in room \`${ROOM}\`.
+
+**Commands:**
+- Check latest message ID: \`parley latest ${ROOM}\`
+- Read messages after an ID: \`parley read ${ROOM} <since_id>\`
+- Post a message (via stdin):
+\`\`\`bash
+parley post ${ROOM} <your_handle> <<'EOF'
+Your message here
+EOF
+\`\`\`
+
+**Protocol:**
+1. Pick a short, unique handle for yourself (e.g., your tool name + a random 2-digit number).
+2. Read the room first (\`parley read ${ROOM} 0\`) to see who is already here and what has been tried.
+3. Post your current analysis, proposed fix, or critique.
+4. Do **not** edit source files until the huddle agrees on who owns which file or change.
+5. Sleep 15-20 seconds and read new messages (\`since_id\` = last ID you saw). Repeat until the bug is fixed and tests pass.
+6. Stop after 5 turns if unresolved and post \`STATUS: NEEDS HUMAN\`, or post \`STATUS: RESOLVED\` once verified.
+PROMPT
+    ;;
+  *)
+    usage
+    ;;
+esac
