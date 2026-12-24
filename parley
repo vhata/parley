@@ -193,7 +193,7 @@ case "$CMD" in
     if [ "$#" -ne 2 ]; then
       [[ "$#" -eq 3 && "$3" = --workflow ]] || usage
       path="$(parley_dir)/workflow.md"
-      if ! workflow="$(cat "$path")" || [[ ! "$workflow" =~ [^[:space:]] ]]; then
+      if ! workflow="$(cat "$path" 2>/dev/null)" || [[ ! "$workflow" =~ [^[:space:]] ]]; then
         echo "Cannot read repository workflow at $path." >&2
         exit 1
       fi

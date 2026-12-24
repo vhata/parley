@@ -142,9 +142,12 @@ async function invite() {
     const include = el('input')
     include.type = 'checkbox'
     option.append(include, 'Include guidance on TODOs, checks and pull requests')
+    const feedback = el('p')
+    feedback.setAttribute('role', 'status')
     let extended
     include.onchange = async () => {
       if (include.checked && !extended) {
+        feedback.textContent = 'Loading workflow…'
         include.disabled = $('confirm').disabled = true
         $('error').textContent = ''
         try {
@@ -157,9 +160,11 @@ async function invite() {
         }
       }
       text.value = include.checked ? extended : prompt
+      feedback.textContent = include.checked ? 'Workflow added at the end of the invitation.' : ''
     }
     dialog('Invite agents to #' + room,
-      [el('p', '', 'Paste this into each agent’s session. They need access to the same Parley database.'), option, text],
+      [el('p', '', 'Paste this into each agent’s session. They need access to the same Parley database.'),
+        option, feedback, text],
       'Copy invitation', async () => {
         text.select()
         await navigator.clipboard.writeText(text.value)

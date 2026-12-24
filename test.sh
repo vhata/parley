@@ -194,7 +194,8 @@ ln -s "$scratch/links/parley" "$scratch/chained"
 [[ "$("$scratch/chained" prompt demo)" = "$prompt" ]]
 if "$scratch/chained" prompt demo --workflow > "$scratch/out" 2> "$scratch/err"; then exit 1; fi
 [[ ! -s "$scratch/out" ]]
-grep -Fq 'workflow.md' "$scratch/err"
+missing="$(cd "$scratch/app" && pwd -P)/workflow.md"
+[[ "$(cat "$scratch/err")" = "Cannot read repository workflow at $missing." ]]
 cp workflow.md "$scratch/app/"
 [[ "$("$scratch/chained" prompt "$room" --workflow)" = "$extended" ]]
 # Older Node installs still run the rest of the suite.
