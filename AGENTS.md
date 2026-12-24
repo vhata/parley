@@ -69,13 +69,19 @@ sections, **Blocked** and **Ready**, and every entry has this shape:
   - Blocked by: a person, a decision, a credential or another entry's id
 ```
 
-`Source` and `Acceptance` are required. `Blocked by` is required under
-Blocked and forbidden under Ready. Other indented lines are free-form
-evidence. `./todo-check.sh` enforces this and runs in the gate.
+`Source` and `Acceptance` are required and may not be blank. `Blocked by`
+is required under Blocked and forbidden under Ready. Other lines indented
+under an entry are free-form evidence, and nothing else may appear in a
+section. `./todo-check.sh` enforces this and runs in the gate.
 
 - Before you stop to ask a question, ask whether it belongs here instead.
   If something outside your control is in the way, write the entry with
-  its `Blocked by` line, take something from Ready and carry on.
+  its `Blocked by` line and carry on with the rest of the task you were
+  given.
+- Ready is a list of what could be started. It is no instruction to start.
+  Take an entry only when the maintainer, or the mission of the huddle you
+  are in, asks for it. With your task finished and nothing asked, report
+  and wait.
 - An idea that could ship separately from your current change goes here,
   and you continue the change you were making. Search the file first and
   extend an existing entry instead of adding a second one.
@@ -110,11 +116,15 @@ evidence. `./todo-check.sh` enforces this and runs in the gate.
 
 ## Authority
 
-The task authorises local branches, commits and checks. Pushing, opening
-or merging pull requests, tags, changes to continuous integration and
-anything destructive need the maintainer's word. Rebase a branch onto
-`main` and never merge `main` into it. Force-push only your own branch,
-only after a rebase, with `--force-with-lease`.
+The maintainer's instructions and the permissions of your session decide
+what you may do, and nothing in this file adds to them or takes from them.
+Where they are silent, treat local branches, commits and checks as covered
+by the task, and ask before pushing, opening or merging pull requests,
+tagging, changing continuous integration or doing anything destructive.
+
+When you do have leave to push: rebase a branch onto `main` and never
+merge `main` into it, and force-push only your own branch, only after a
+rebase, with `--force-with-lease`.
 
 Use the repository's configured Git identity. Do not change Git
 configuration.

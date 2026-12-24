@@ -20,22 +20,29 @@ check() {
     /^## / {
       finish()
       section = substr($0, 4)
+      entry = 0
       if (section != "Blocked" && section != "Ready") fail("unknown section, use Blocked or Ready")
       if (seen[section]++) fail("section appears twice")
       next
     }
     /^- / {
       finish()
+      entry = 1
       if (section == "") { fail("entry before the first section"); next }
-      if ($0 !~ /^- `[a-z0-9]+(-[a-z0-9]+)*`: \*\*[^*]+\*\*/) { fail("entry must start with - `kebab-id`: **Outcome.**"); next }
+      if ($0 !~ /^- `[a-z0-9]+(-[a-z0-9]+)*`: \*\*[^* ][^*]*\*\*/) { fail("entry must start with - `kebab-id`: **Outcome.**"); next }
       id = $0; sub(/^- `/, "", id); sub(/`.*$/, "", id)
       if (ids[id]++) fail("duplicate id " id)
       source = acceptance = blocked = 0
       next
     }
-    /^  - Source: ./ { source = 1 }
-    /^  - Acceptance: ./ { acceptance = 1 }
-    /^  - Blocked by: ./ { blocked = 1 }
+    section == "" || /^[ \t]*$/ { next }
+    # Inside a section every line is an entry or indented under one.
+    /^[^ ]/ { finish(); entry = 0; fail("not an entry, start it with - `kebab-id`: **Outcome.**"); next }
+    !entry { fail("line belongs to no entry"); next }
+    /^  - (Source|Acceptance|Blocked by):[ \t]*$/ { fail("field has no value"); next }
+    /^  - Source: / { source = 1 }
+    /^  - Acceptance: / { acceptance = 1 }
+    /^  - Blocked by: / { blocked = 1 }
     END {
       finish()
       if (!seen["Blocked"] || !seen["Ready"]) { printf "%s: needs both a Blocked and a Ready section\n", FILENAME > "/dev/stderr"; bad = 1 }
@@ -51,11 +58,14 @@ fi
 
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
+# shellcheck disable=SC2016
 good='- `one-thing`: **Do one thing.**
   - Source: self-test
   - Acceptance: it is done'
 # Each case is a name, the expected result and a queue body.
+cases=0
 try() {
+  cases=$((cases + 1))
   printf '%s\n' "$3" > "$scratch/TODO.md"
   if check "$scratch/TODO.md" 2>/dev/null; then got=pass; else got=fail; fi
   if [ "$got" != "$2" ]; then
@@ -92,4 +102,24 @@ $good"
 try 'entry outside a section' fail "$good
 ## Blocked
 ## Ready"
-echo 'todo-check self-test: 12 cases behaved as expected'
+try 'blank source' fail $'## Blocked\n## Ready\n- `x`: **Do it.**\n  - Source:   \n  - Acceptance: done'
+try 'blank acceptance' fail $'## Blocked\n## Ready\n- `x`: **Do it.**\n  - Source: here\n  - Acceptance:\t'
+try 'blank blocker' fail "## Blocked
+$good
+  - Blocked by:  
+## Ready"
+try 'blank outcome' fail $'## Blocked\n## Ready\n- `x`: ** **\n  - Source: here\n  - Acceptance: done'
+try 'other list marker' fail $'## Blocked\n## Ready\n* malformed item'
+try 'prose in a section' fail $'## Blocked\n## Ready\nSome stray text.'
+try 'field with no entry' fail $'## Blocked\n## Ready\n  - Source: nowhere'
+try 'field after a stray line' fail "## Blocked
+## Ready
+$good
+stray
+  - Blocked by: someone"
+try 'free-form evidence lines' pass "## Blocked
+## Ready
+$good
+  - Rules: anything goes here
+    and continues here"
+echo "todo-check self-test: $cases cases behaved as expected"
