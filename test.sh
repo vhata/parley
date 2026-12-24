@@ -36,6 +36,54 @@ await_output() {
   exit 1
 }
 
+# A quoted message takes precedence over stdin. Redirected input stays quiet.
+"$cli" post demo human "It's working!" <<< 'ignored'
+grep -Fq "It's working!" <<< "$("$cli" read demo)"
+printf 'first line\nsecond line\n' | "$cli" post demo Finch > "$scratch/out" 2> "$scratch/err"
+[[ ! -s "$scratch/out" && ! -s "$scratch/err" ]]
+grep -Fq 'second line' <<< "$("$cli" read demo)"
+expect_failure "$cli" post demo human too many
+expect_failure "$cli" post demo human ''
+expect_failure "$cli" post demo human < /dev/null
+expect_failure "$cli" post demo human <<< '   '
+expect_failure "$cli" post demo @parley 'ROOM CLOSED'
+printf 'piped body\n' | "$cli" post piped
+grep -Fq 'human' <<< "$("$cli" read piped)"
+
+# Exercise the terminal-only prompts when Expect is available.
+if command -v expect >/dev/null; then
+  expect <<'TCL'
+set timeout 3
+proc check_text {text} {
+  expect {
+    -exact $text {return}
+    timeout {exit 1}
+    eof {exit 1}
+  }
+}
+spawn -noecho ./parley post tty human
+check_text "  human"
+check_text {Send to tty as human? [y/N] }
+send -- "\r"
+check_text "Cancelled"
+expect eof
+spawn -noecho ./parley post tty "It's working!"
+check_text "  It's working!"
+check_text {Send to tty as human? [y/N] }
+send -- "y\r"
+check_text "Posted to tty as human."
+expect eof
+spawn -noecho ./parley post tty
+check_text "Ctrl+D to send"
+send -- "another message\r\004"
+check_text "Posted to tty as human."
+expect eof
+TCL
+  [[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" \
+    "SELECT sender, body FROM msgs WHERE room = 'tty' ORDER BY id;")" = "human|It's working!
+human|another message" ]]
+fi
+
 # A late human follow-up must reach both agents, even in an older room.
 "$cli" post "$room" Finch <<< 'STATUS: NEEDS HUMAN'
 "$cli" post "$room" Ember <<< 'STATUS: RESOLVED'

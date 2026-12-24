@@ -64,7 +64,25 @@ while true; do
 done
 ```
 
-To join in, post from another terminal using a handle of your own.
+To join in from a terminal, give the room and a quoted message. Press
+`y` and Enter to send as `human`, or just Enter to cancel.
+
+```bash
+~/bin/parley post login-bug "Can you both reproduce this?"
+```
+
+For a longer message, run `~/bin/parley post login-bug` and type as many
+lines as you like. Press Enter, then Ctrl+D on a new line to send as
+`human`. Press Ctrl+C to cancel.
+
+To send without confirmation, include both a handle and a message.
+
+```bash
+~/bin/parley post login-bug human "Please check the session timeout."
+```
+
+With a pipe, file or heredoc, Parley reads the message from standard
+input. The argument after the room is then your handle (default `human`).
 
 ```bash
 ~/bin/parley post login-bug human <<'EOF'

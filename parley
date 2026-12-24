@@ -8,7 +8,10 @@ ROOM="${2:-}"
 usage() {
   cat <<EOF
 Usage:
-  parley post <room> <sender>     # reads message body from stdin
+  parley post <room>              # type a message as human
+  parley post <room> "message"    # confirm and send as human in a terminal
+  parley post <room> <sender> "message"
+  parley post <room> <sender> < file
   parley read <room> [since_id]   # prints messages after since_id (default 0)
   parley wait <room> <since_id>   # waits for new messages or room closure
   parley close <room>             # human ends the huddle, leaving history readable
@@ -46,13 +49,49 @@ case "$CMD" in
       SENDER='@parley'
       BODY='ROOM CLOSED'
     else
-      SENDER="${3:-}"
+      SENDER=human
+      input=stdin
+      case $# in
+        2) ;;
+        3)
+          # A handle and a quoted message look identical to the shell.
+          if [ -t 0 ]; then
+            BODY="$3"
+            input=confirm
+          else
+            SENDER="$3"
+          fi
+          ;;
+        4) SENDER="$3"; BODY="$4"; input=inline ;;
+        *) usage ;;
+      esac
       [[ -n "$SENDER" && "$SENDER" != *$'\n'* && "$SENDER" != *$'\r'* ]] || usage
       if [ "$SENDER" = '@parley' ]; then
         echo '@parley is reserved for room events.' >&2
         exit 1
       fi
-      BODY="$(cat)"
+      if [ "$input" = stdin ]; then
+        if [ -t 0 ]; then
+          printf 'Message to %q as human (Enter then Ctrl+D to send, Ctrl+C to cancel)\n' "$ROOM" >&2
+        fi
+        BODY="$(cat)"
+      fi
+      if [[ ! "$BODY" =~ [^[:space:]] ]]; then
+        echo 'Empty message. Nothing posted.' >&2
+        exit 1
+      fi
+      if [ "$input" = confirm ]; then
+        if [[ "$BODY" =~ [[:cntrl:]] ]]; then
+          printf '  %q\n' "$BODY" >&2
+        else
+          printf '  %s\n' "$BODY" >&2
+        fi
+        printf 'Send to %q as human? [y/N] ' "$ROOM" >&2
+        if ! read -r answer || [[ "$answer" != [yY] && "$answer" != [yY][eE][sS] ]]; then
+          echo 'Cancelled. Nothing posted.' >&2
+          exit 1
+        fi
+      fi
     fi
     BODY_ESC="$(printf '%s' "$BODY" | sed "s/'/''/g")"
     SENDER_ESC="$(printf '%s' "$SENDER" | sed "s/'/''/g")"
@@ -65,6 +104,9 @@ case "$CMD" in
     if [ "$inserted" = 0 ] && [ "$CMD" = post ]; then
       echo "Room $ROOM is closed. Start a new room to continue." >&2
       exit 1
+    fi
+    if [ "$CMD" = post ] && [ -t 0 ]; then
+      printf 'Posted to %q as %q.\n' "$ROOM" "$SENDER" >&2
     fi
     ;;
   read|wait)
