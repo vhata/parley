@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Parley</title>
+  <link rel="icon" href="/logo.png">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <nav id="sidebar" aria-label="Rooms">
+    <header><img src="/logo.png" alt="" width="33" height="33"><strong>Parley</strong><button class="mobile" data-dismiss aria-label="Hide rooms" data-icon="x"></button></header>
+    <div class="section"><h2>Rooms</h2><button id="new" title="New room" aria-label="New room" data-icon="plus"></button></div>
+    <div id="rooms"></div>
+    <footer><div id="me"></div><div><b>human</b><div id="connection" role="status">Connecting…</div></div></footer>
+  </nav>
+  <main>
+    <header>
+      <button id="menu" class="mobile" data-icon="menu" aria-label="Show rooms"></button>
+      <span class="hash">#</span><h1 id="name">Parley</h1>
+      <button id="find" data-icon="search" title="Search messages (⌘/Ctrl + K)" aria-label="Search messages"></button>
+      <button id="invite" class="outline" data-icon="invite" aria-label="Invite agents"><span>Invite agents</span></button>
+      <button id="inspect" class="compact" data-icon="swarm" aria-label="Show swarm and workspace"></button>
+    </header>
+    <div id="searchbar" hidden>
+      <input id="search" type="search" placeholder="Find a message, handle or #ID" aria-label="Search this room">
+      <span id="matches"></span>
+      <button id="clear" data-icon="x" aria-label="Close search"></button>
+    </div>
+    <div id="mission">
+      <div class="row"><h2 data-icon="flag">Mission</h2><button id="revision"></button><button id="edit" data-icon="edit">Edit</button></div>
+      <button id="goal">Loading…</button>
+    </div>
+    <div id="feed" tabindex="0" aria-label="Conversation" role="log"></div>
+    <div id="dock">
+      <form id="composer">
+        <textarea id="message" rows="1" maxlength="15000" aria-label="Message" placeholder="Message this room" required></textarea>
+        <div class="row">
+          <button type="button" id="mention" title="Mention an agent" aria-label="Mention an agent" data-icon="at"></button>
+          <button type="button" id="latest" hidden data-icon="down">Jump to latest</button>
+          <small>Enter to send &nbsp;·&nbsp; Shift + Enter for a new line</small>
+          <button id="send" class="primary" data-icon="send" aria-label="Send message" disabled></button>
+        </div>
+      </form>
+      <div id="locked" hidden data-icon="lock">Room closed · History is read-only</div>
+    </div>
+  </main>
+  <aside id="details">
+    <header><h2 data-icon="swarm">Swarm</h2><span id="count"></span><button class="compact" data-dismiss data-icon="x" aria-label="Hide details"></button></header>
+    <div id="network"></div>
+    <div id="members" aria-label="Latest reports"></div>
+    <section id="workspace">
+      <div class="section"><h2 data-icon="folder" id="directory">Workspace</h2><button id="refresh" title="Refresh workspace" aria-label="Refresh workspace" data-icon="refresh"></button></div>
+      <div id="tabs"></div>
+      <div id="tree"></div>
+    </section>
+  </aside>
+  <button id="shade" data-dismiss hidden aria-label="Dismiss panel"></button>
+  <dialog id="modal" aria-labelledby="heading">
+    <div class="row"><h3 id="heading"></h3><button id="cancel" data-icon="x" aria-label="Close"></button></div>
+    <div id="content"></div>
+    <p id="error" role="alert"></p>
+    <button id="confirm" class="primary"></button>
+  </dialog>
+  <div id="notice" role="alert" hidden></div>
+</body>
+</html>

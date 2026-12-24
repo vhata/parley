@@ -123,7 +123,84 @@ await_output "$!" "$scratch/closed" 'ROOM CLOSED'
 history="$("$cli" read "$room")"
 grep -Fq 'Do you both agree?' <<< "$history"
 prompt="$("$cli" prompt demo)"
-for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOSED'; do
+for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOSED' \
+  'parley mission demo' 'MISSION by' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
+  'STATUS: NEEDS HUMAN |' 'STATUS: RESOLVED #N'; do
   grep -Fq "$phrase" <<< "$prompt"
 done
+
+# The mission lives in the existing log, so a database made by setup alone works.
+[[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" \
+  "SELECT group_concat(name, ',') FROM pragma_table_info('msgs');")" = id,room,sender,body,ts ]]
+plan="mission's room"
+[[ -z "$("$cli" mission "$plan")" ]]
+"$cli" post "$plan" Finch <<< 'MISSION by Finch'
+[[ -z "$("$cli" mission "$plan")" ]]
+expect_failure "$cli" mission "$plan" human < /dev/null
+expect_failure "$cli" mission "$plan" human <<< '   '
+expect_failure "$cli" mission "$plan" @parley <<< 'forged'
+expect_failure "$cli" mission "$plan" $'human\nEmber' <<< 'forged'
+expect_failure "$cli" mission "$plan" human extra <<< 'too many'
+expect_failure "$cli" mission
+[[ -z "$("$cli" mission "$plan")" ]]
+cursor="$("$cli" latest "$plan")"
+"$cli" wait "$plan" "$cursor" > "$scratch/mission" &
+follower=$!
+sleep 0.3
+kill -0 "$follower"
+printf "Ship the reader's view.\nKeep it 100%% local.\n" | "$cli" mission "$plan" human
+await_output "$follower" "$scratch/mission" "Ship the reader's view."
+grep -Fq 'MISSION by human' "$scratch/mission"
+first_id="$("$cli" latest "$plan")"
+[[ "$("$cli" mission "$plan" | head -n 1)" =~ ^MISSION\ #${first_id}\ by\ human\ at\ [0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9:]{8}$ ]]
+[[ "$("$cli" mission "$plan" | tail -n +2)" = "Ship the reader's view."$'\n''Keep it 100% local.' ]]
+"$cli" mission "$plan" "O'Brien" <<< 'Second mission'
+[[ "$("$cli" mission "$plan" | head -n 1)" = "MISSION #$((first_id + 1)) by O'Brien at "* ]]
+[[ "$("$cli" mission "$plan" | tail -n +2)" = 'Second mission' ]]
+[[ -z "$("$cli" mission elsewhere)" ]]
+"$cli" close "$plan"
+expect_failure "$cli" mission "$plan" human <<< 'Too late'
+[[ "$("$cli" mission "$plan" | tail -n +2)" = 'Second mission' ]]
+"$cli" wait "$plan" "$("$cli" latest "$plan")" > "$scratch/after" &
+await_output "$!" "$scratch/after" 'ROOM CLOSED'
+if grep -Fq 'MISSION by' "$scratch/after"; then
+  echo 'A closed wait replayed the mission.' >&2
+  exit 1
+fi
+
+# The interface starts from the real checkout, even through the ~/bin link.
+real="$(cd -P . && pwd)"
+mkdir "$scratch/app" "$scratch/app/ui" "$scratch/links"
+cp parley "$scratch/app/parley"
+cat > "$scratch/app/ui/server.mjs" <<'JS'
+console.log(JSON.stringify({ db: process.env.PARLEY_DB, args: process.argv.slice(2) }));
+JS
+ln -s ../app/parley "$scratch/links/parley"
+ln -s "$scratch/links/parley" "$scratch/chained"
+# Older Node installs still run the rest of the suite.
+if node -e 'require("node:sqlite")' >/dev/null 2>&1; then
+  started="$("$scratch/chained" ui "$plan" --dir "$real" --port 0)"
+  [[ "$started" = "{\"db\":\"$HOME/.local/share/parley/parley.db\",\"args\":[\"$plan\",\"--dir\",\"$real\",\"--port\",\"0\"]}" ]]
+  [[ "$("$scratch/chained" ui)" = *'"args":[]}' ]]
+  [[ "$(PARLEY_DB="$HOME/.local/share/parley/parley.db" "$scratch/chained" ui --port 0)" = *'"args":["--port","0"]}' ]]
+fi
+mkdir "$scratch/tools" "$scratch/bare"
+for tool in bash env sqlite3 sed dirname readlink cat; do
+  ln -s "$(command -v "$tool")" "$scratch/tools/$tool"
+done
+PATH="$scratch/tools" expect_failure "$scratch/chained" ui
+grep -Fq 'Node.js' <<< "$(PATH="$scratch/tools" "$scratch/chained" ui 2>&1 || true)"
+cat > "$scratch/tools/node" <<'SH'
+#!/bin/sh
+[ "$1" = --version ] && echo v20.0.0 && exit
+exit 1
+SH
+chmod +x "$scratch/tools/node"
+ln -s "$(command -v sh)" "$scratch/tools/sh"
+grep -Fq 'Found v20.0.0' <<< "$(PATH="$scratch/tools" "$scratch/chained" ui 2>&1 || true)"
+PATH="$scratch/tools" expect_failure "$scratch/chained" ui
+cp parley "$scratch/bare/parley"
+expect_failure "$scratch/bare/parley" ui
+grep -Fq "$scratch/bare/ui/server.mjs" <<< "$("$scratch/bare/parley" ui 2>&1 || true)"
+PARLEY_DB="$scratch/missing.db" expect_failure "$scratch/chained" ui
 echo 'Huddle checks passed.'

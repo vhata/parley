@@ -1,0 +1,48 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openRooms } from './room.mjs'
+
+test('human posts and mission revisions share the existing log and respect other writers', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'parley-'))
+  const path = join(dir, 'test.db')
+  const db = new DatabaseSync(path)
+  db.exec('CREATE TABLE msgs(id INTEGER PRIMARY KEY, room TEXT, sender TEXT, body TEXT, ts DATETIME DEFAULT CURRENT_TIMESTAMP)')
+  const client = openRooms(path)
+  t.after(() => {
+    client.close()
+    db.close()
+    rmSync(dir, { recursive: true })
+  })
+  const room = "it's #14"
+  const edit = { room, type: 'mission', body: 'Ship\nwith proof', base: 0 }
+  assert.equal(client.read(null, 0).room, 'general')
+  assert.throws(() => client.post({ ...edit, room: 'bad\nname' }))
+  assert.throws(() => client.post({ ...edit, body: '  ' }))
+  assert.throws(() => client.read(room, -1))
+  const { id } = client.post(edit)
+  const reply = { room, type: 'message', sender: '@parley', body: 'ROOM CLOSED' }
+  client.post(reply)
+  const snapshot = client.read(null, 0)
+  assert.equal(snapshot.room, room)
+  assert.equal(snapshot.rooms[0].closed, 0)
+  assert.equal(snapshot.messages[0].body, 'MISSION by human\nShip\nwith proof')
+  assert.equal(snapshot.messages[1].sender, 'human')
+  assert.equal(client.read(room, id).messages.length, 1)
+  const event = db.prepare("INSERT INTO msgs(room, sender, body) VALUES (?, '@parley', ?)")
+  const revision = event.run(room, 'MISSION by other\nNew').lastInsertRowid
+  assert.throws(() => client.post({ ...edit, base: id }), /mission changed/)
+  client.post({ ...edit, base: revision })
+  event.run(room, 'ROOM CLOSED')
+  assert.throws(() => client.post(reply), /closed/)
+  assert.throws(() => client.post({ ...edit, base: revision + 1 }), /closed/)
+  assert.equal(client.read(room, 0).messages.length, 5)
+  client.post({ ...edit, room: 'elsewhere' })
+  assert.equal(client.read(null, 0).room, 'elsewhere')
+  client.post({ ...reply, room: '  ', body: 'Legacy name\n' })
+  assert.equal(client.read(null, 0).room, '  ')
+  assert.equal(client.read(null, 0).messages[0].body, 'Legacy name')
+})

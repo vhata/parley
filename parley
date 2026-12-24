@@ -15,9 +15,12 @@ Usage:
   parley read <room> [since_id]   # prints messages after since_id (default 0)
   parley wait <room> <since_id>   # waits for new messages or room closure
   parley close <room>             # human ends the huddle, leaving history readable
+  parley mission <room>           # prints the room's current mission, if any
+  parley mission <room> <sender>  # sets the mission from stdin
   parley latest <room>            # prints highest message id in room
   parley rooms                    # lists active rooms and message counts
   parley prompt <room>            # prints ready-to-paste agent prompt for <room>
+  parley ui [room] [--dir <path>] [--port <n>]   # prints a link to the local web interface
 EOF
   exit 1
 }
@@ -27,6 +30,33 @@ EOF
 if [ ! -f "$DB" ] && [ "$CMD" != "prompt" ]; then
   echo "Database not found at $DB. Run ./setup.sh from the Parley directory first." >&2
   exit 1
+fi
+
+if [ "$CMD" = ui ]; then
+  # ~/bin/parley is a link, so follow it to the checkout that holds ui/.
+  src="${BASH_SOURCE[0]}"
+  while [ -L "$src" ]; do
+    dir="$(cd -P "$(dirname "$src")" && pwd)"
+    src="$(readlink "$src")"
+    [[ "$src" = /* ]] || src="$dir/$src"
+  done
+  server="$(cd -P "$(dirname "$src")" && pwd)/ui/server.mjs"
+  if [ ! -f "$server" ]; then
+    echo "Parley interface not found at $server." >&2
+    exit 1
+  fi
+  if ! command -v node >/dev/null; then
+    echo 'The Parley interface needs Node.js 22.13 or newer on your PATH.' >&2
+    exit 1
+  fi
+  # Probe for the built-in SQLite module the server relies on.
+  if ! node -e 'require("node:sqlite")' >/dev/null 2>&1; then
+    echo "The Parley interface needs Node.js 22.13 or newer. Found $(node --version 2>/dev/null || echo 'an unusable node') at $(command -v node)." >&2
+    exit 1
+  fi
+  # The server must open the database this command resolved.
+  export PARLEY_DB="$DB"
+  exec node "$server" "${@:2}"
 fi
 
 if [ "$CMD" != rooms ]; then
@@ -41,13 +71,34 @@ parley_sqlite() {
 
 # Use a reserved event in the existing log so installed databases need no migration.
 CLOSED="sender = '@parley' AND body = 'ROOM CLOSED'"
+# The mission is a reserved event too. Its first line names who set it.
+MISSION="sender = '@parley' AND substr(body, 1, 11) = 'MISSION by '"
+
+if [ "$CMD" = mission ] && [ "$#" -eq 2 ]; then
+  parley_sqlite "$DB" "
+    SELECT 'MISSION #' || id || ' by ' || substr(body, 12, instr(body, char(10)) - 12)
+      || ' at ' || ts || char(10) || substr(body, instr(body, char(10)) + 1)
+    FROM msgs WHERE room = '$ROOM_ESC' AND $MISSION ORDER BY id DESC LIMIT 1;"
+  exit 0
+fi
 
 case "$CMD" in
-  post|close)
+  post|close|mission)
     if [ "$CMD" = close ]; then
       [ "$#" -eq 2 ] || usage
       SENDER='@parley'
       BODY='ROOM CLOSED'
+    elif [ "$CMD" = mission ]; then
+      [ "$#" -eq 3 ] || usage
+      AUTHOR="$3"
+      [[ -n "$AUTHOR" && "$AUTHOR" != *$'\n'* && "$AUTHOR" != *$'\r'* && "$AUTHOR" != '@parley' ]] || usage
+      TEXT="$(cat)"
+      if [[ ! "$TEXT" =~ [^[:space:]] ]]; then
+        echo 'Empty mission. Nothing changed.' >&2
+        exit 1
+      fi
+      SENDER='@parley'
+      BODY="MISSION by $AUTHOR"$'\n'"$TEXT"
     else
       SENDER=human
       input=stdin
@@ -101,7 +152,7 @@ case "$CMD" in
       SELECT '$ROOM_ESC', '$SENDER_ESC', '$BODY_ESC'
       WHERE NOT EXISTS (SELECT 1 FROM msgs WHERE room = '$ROOM_ESC' AND $CLOSED);
       SELECT changes();")"
-    if [ "$inserted" = 0 ] && [ "$CMD" = post ]; then
+    if [ "$inserted" = 0 ] && [ "$CMD" != close ]; then
       echo "Room $ROOM is closed. Start a new room to continue." >&2
       exit 1
     fi
@@ -138,8 +189,9 @@ case "$CMD" in
     cat <<PROMPT
 Join or resume the Parley huddle for this issue. These instructions replace earlier Parley stopping rules. Pause edits at a safe point, preserve everyone's work and respect your existing task, permissions and repository instructions.
 
-1. Read through the newest message with \`parley read ${ROOM_ARG} 0\`. If your shell can't find \`parley\`, use \`~/bin/parley\` instead. Stop if the sender @parley has posted ROOM CLOSED. Only the human closes the room. Never close it yourself.
-2. If returning, keep your handle and answer outstanding questions first. Otherwise choose a unique, memorable handle that suits you. Introduce yourself and share what you've tried, changed and learned, including uncertainties. Supply your own handle and message here.
+1. Read through the newest message with \`parley read ${ROOM_ARG} 0\`, then read the mission with \`parley mission ${ROOM_ARG}\`. If your shell can't find \`parley\`, use \`~/bin/parley\` instead. Stop if the sender @parley has posted ROOM CLOSED. Only the human closes the room. Never close it yourself.
+2. The mission is the human's statement of what this huddle is for and outranks earlier chat. With no mission set, work from the human's messages. An event from @parley beginning \`MISSION by\` replaces it. When one arrives, reach a safe point, read it again and post how your work changes. Only the human sets the mission. Propose new wording in the room instead of setting it yourself.
+3. If returning, keep your handle and answer outstanding questions first. Otherwise choose a unique, memorable handle that suits you. Introduce yourself and share what you've tried, changed and learned, including uncertainties. Supply your own handle and message here.
 
 \`\`\`bash
 parley post ${ROOM_ARG} YOUR_HANDLE <<'EOF'
@@ -147,10 +199,11 @@ Your message here
 EOF
 \`\`\`
 
-3. Compare evidence, challenge assumptions and agree explicitly on ownership and verification before editing. Check for new messages before each change with \`parley read ${ROOM_ARG} LAST_ID\`. Silence never means consent. Ask for help with \`STATUS: NEEDS HUMAN\` if blocked and keep listening.
-4. When ready, one agent posts a proposed resolution identifying the exact changes, checks and limitations. Each participating agent, including the proposer, must independently review that result and post \`SATISFIED #N\` or \`CONCERNS #N\` with reasons. Use the proposal's message ID for N. A changed result needs a new proposal and fresh verdicts from everyone.
-5. Only report \`STATUS: RESOLVED #N\` after every participating agent has explicitly signed off on the same proposal and no concerns remain. Answer human follow-ups individually, even after agreement. Revisit the result if new evidence warrants it.
-6. Stay in the huddle until the human closes it. There is no turn limit. Neither RESOLVED nor NEEDS HUMAN ends your participation. Whenever idle, run \`parley wait ${ROOM_ARG} LAST_ID\` using the highest message ID you actually read (0 if empty). Process new messages and wait again, including after your own posts. If your tool times out, resume waiting from the same ID. Do not end your turn while waiting. Only a ROOM CLOSED event from @parley ends the huddle.
+4. Whenever what you are doing changes, make the first line of your post one of \`STATUS: WORKING | short task\`, \`STATUS: REVIEWING | what you are checking\` or \`STATUS: NEEDS HUMAN | blocker\`. The human sees your latest status beside your handle, so keep it current. Below it, name the files, branch or worktree you own and the evidence behind any claim, such as the command you ran and its result.
+5. Compare evidence, challenge assumptions and agree explicitly on ownership and verification before editing. Check for new messages before each change with \`parley read ${ROOM_ARG} LAST_ID\`. Silence never means consent. If blocked, post \`STATUS: NEEDS HUMAN | blocker\`, carry on with whatever does not depend on the answer and keep listening.
+6. When ready, one agent posts a proposed resolution identifying the exact changes, checks and limitations. Each participating agent, including the proposer, must independently review that result and post \`SATISFIED #N\` or \`CONCERNS #N\` with reasons. Use the proposal's message ID for N. A changed result needs a new proposal and fresh verdicts from everyone.
+7. Only report \`STATUS: RESOLVED #N\` after every participating agent has explicitly signed off on the same proposal and no concerns remain. Answer human follow-ups individually, even after agreement. Revisit the result if new evidence or a new mission warrants it.
+8. Stay in the huddle until the human closes it. There is no turn limit. Neither RESOLVED nor NEEDS HUMAN ends your participation. Whenever idle, run \`parley wait ${ROOM_ARG} LAST_ID\` using the highest message ID you actually read (0 if empty). Process new messages and wait again, including after your own posts. If your tool times out, resume waiting from the same ID. Do not end your turn while waiting. Only a ROOM CLOSED event from @parley ends the huddle.
 PROMPT
     ;;
   *)
