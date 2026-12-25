@@ -205,11 +205,13 @@ const plain = text => String(text).replace(/\s+/g, ' ').trim()
 const names = list => list.length ? list.map(plain).join(', ') : 'nobody'
 const oneLine = plain
 
-function decisionLine(d) {
+function decisionLine(d, shared) {
+  const who = shared ? 'host' : 'human'
   const votes = `Agree: ${names(d.agree)}. Object: ${names(d.object)}.`
   const wait = d.stalled ? 'no other agent has joined to vote' : `waiting on ${names(d.owed)}`
-  const end = d.settled ? `${d.state} at #${d.settled.id}` : `open, ${d.agree.length} of ${d.needed} needed, ${wait}`
-  return `- #${d.id} **${oneLine(d.title) || 'Untitled'}** (${d.gated ? 'human decides, ' : ''}opened by ${plain(d.by)}): ${end}. ${votes}`
+  const state = d.state === 'awaiting human' ? 'awaiting ' + who : d.state
+  const end = d.settled ? `${state} at #${d.settled.id}` : `open, ${d.agree.length} of ${d.needed} needed, ${wait}`
+  return `- #${d.id} **${oneLine(d.title) || 'Untitled'}** (${d.gated ? who + ' decides, ' : ''}opened by ${plain(d.by)}): ${end}. ${votes}`
 }
 
 function proposalLine(p) {
@@ -225,41 +227,46 @@ const wording = {
   'guest joined': m => `${m.who} joined as a guest`,
   event: m => m.text,
   closed: m => m.text,
-  'needs human': m => `${m.who} needs the human: ${m.text || 'no detail given'}`,
+  'needs human': (m, host) => `${m.who} needs the ${host ? 'host' : 'human'}: ${m.text || 'no detail given'}`,
   decision: m => `${m.who} opened decision #${m.ref}: ${m.text}`,
   lapsed: m => `Decision #${m.ref} lapsed with the old mission: ${m.text}`,
   carried: m => `Decision #${m.ref} carried: ${m.text}`,
   rejected: m => `Decision #${m.ref} rejected: ${m.text}`,
-  'awaiting human': m => `Decision #${m.ref} has the agents' support and awaits the human: ${m.text}`,
-  approved: m => `Human approved decision #${m.ref}: ${m.text}`,
-  declined: m => `Human declined decision #${m.ref}: ${m.text}`,
+  'awaiting human': (m, host) => `Decision #${m.ref} has the agents' support and awaits the ${host ? 'host' : 'human'}: ${m.text}`,
+  approved: (m, host) => `${host ? 'Host' : 'Human'} approved decision #${m.ref}: ${m.text}`,
+  declined: (m, host) => `${host ? 'Host' : 'Human'} declined decision #${m.ref}: ${m.text}`,
   proposal: m => `${m.who} proposed a result, #${m.ref}: ${m.text}`,
   agreed: m => `Everyone is satisfied with proposal #${m.ref}: ${m.text}`
 }
 
 // One plain-text sentence for a milestone. The caller escapes it for its
 // own output, as markdown() does below.
-export const describe = milestone => wording[milestone.kind](milestone).replace(/\s+/g, ' ').trim()
+// In a room with guests, pass `shared` so the one who approves is called
+// the host: "the human" could be any of several people.
+export const describe = (milestone, shared = false) =>
+  wording[milestone.kind](milestone, shared).replace(/\s+/g, ' ').trim()
 
 // The export a person reads, or commits, instead of the whole conversation.
 export function markdown(room, data) {
   const out = [`# Huddle digest: ${plain(room)}`, '']
   if (!data.last) return out.concat('No messages yet.', '').join('\n')
-  // Rooms without guests keep the line they always had.
-  const people = data.people.length > 1 ? ` People: ${names(data.people)}.` : ''
+  // Rooms without guests keep the text they always had. With guests, the
+  // reader may be one, so nothing here says "you".
+  const shared = data.people.length > 1
+  const people = shared ? ` People: ${names(data.people)}.` : ''
   out.push(`Through message #${data.last.id} at ${plain(data.last.ts)} UTC. Agents: ${names(data.agents)}.${people}`, '')
   if (data.mission) out.push(`Mission (#${data.mission.id}, by ${plain(data.mission.by)}): ${plain(data.mission.text)}`, '')
 
   const asks = [
     ...data.decisions.filter(d => d.state === 'awaiting human')
-      .map(d => `- Decision #${d.id} awaits your APPROVE or DECLINE: ${oneLine(d.title)}`),
+      .map(d => `- Decision #${d.id} awaits ${shared ? "the host's" : 'your'} APPROVE or DECLINE: ${oneLine(d.title)}`),
     ...data.decisions.filter(d => d.stalled)
-      .map(d => `- Decision #${d.id} has no second agent to vote on it. You can settle it with APPROVE #${d.id} or DECLINE #${d.id}: ${oneLine(d.title)}`),
+      .map(d => `- Decision #${d.id} has no second agent to vote on it. ${shared ? 'The host' : 'You'} can settle it with APPROVE #${d.id} or DECLINE #${d.id}: ${oneLine(d.title)}`),
     ...data.waiting.map(w => `- ${plain(w.agent)} asked at #${w.id}: ${plain(w.detail || 'no detail given')}`)
   ]
-  out.push('## Needs you', '', ...(asks.length ? asks : ['Nothing.']), '')
-  out.push('## Decisions', '', ...(data.decisions.length ? data.decisions.map(decisionLine) : ['None.']), '')
+  out.push(shared ? '## Needs the host' : '## Needs you', '', ...(asks.length ? asks : ['Nothing.']), '')
+  out.push('## Decisions', '', ...(data.decisions.length ? data.decisions.map(d => decisionLine(d, shared)) : ['None.']), '')
   out.push('## Proposals', '', ...(data.proposals.length ? data.proposals.map(proposalLine) : ['None.']), '')
-  out.push('## Timeline', '', ...data.milestones.map(m => `- ${plain(m.ts)} #${m.id} ${plain(describe(m))}`), '')
+  out.push('## Timeline', '', ...data.milestones.map(m => `- ${plain(m.ts)} #${m.id} ${plain(describe(m, shared))}`), '')
   return out.join('\n')
 }

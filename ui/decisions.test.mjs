@@ -352,3 +352,33 @@ test('reissuing a link repeats the invitation without adding a second person', (
     'Guest1 was invited as a guest'])
   assert.deepEqual([...people(rows)], [['human', 'host'], ['Guest1', 'guest']])
 })
+
+test('an export from a room with guests names the host, since a guest may be reading it', () => {
+  const rows = [hello('Pip'), ['Pip', 'HUMAN DECISION | Spend?'], ['Pip', 'STATUS: NEEDS HUMAN | Which key?'],
+    ['Pip', 'DECISION | Pivot'], ['human', 'DECLINE #4']]
+  const alone = markdown('test', digest(log(...rows)))
+  assert.match(alone, /^## Needs you$/m)
+  assert.match(alone, /Decision #2 has no second agent to vote on it\. You can settle it with APPROVE #2 or DECLINE #2/)
+  assert.match(alone, /Pip needs the human: Which key\?/)
+  assert.match(alone, /Human declined decision \\#4/)
+
+  const shared = markdown('test', digest(log(['@parley', 'GUEST INVITED Guest1'], ...rows.map(([s, b]) =>
+    [s, b.replace('#4', '#5')]), hello('Wren'), ['Wren', 'AGREE #3'])))
+  assert.match(shared, /^## Needs the host$/m)
+  assert.match(shared, /- Decision #3 awaits the host's APPROVE or DECLINE: Spend\?/)
+  assert.match(shared, /Pip needs the host: Which key\?/)
+  assert.match(shared, /\(host decides, opened by Pip\): awaiting host at #8\./)
+  assert.match(alone, /\(human decides, opened by Pip\): open,/)
+  assert.match(shared, /Host declined decision \\#5/)
+  assert.match(shared, /Decision \\#3 has the agents' support and awaits the host/)
+  // The handle `human` in the list of people is the only trace of the word.
+  assert.doesNotMatch(shared.replace('People: human,', ''), /\byou\b|\byour\b|human/i)
+
+  const stalled = markdown('test', digest(log(['@parley', 'GUEST INVITED Guest1'], hello('Pip'), ['Pip', 'DECISION | Pivot'])))
+  assert.match(stalled, /Decision #3 has no second agent to vote on it\. The host can settle it with APPROVE #3 or DECLINE #3/)
+  assert.doesNotMatch(stalled, /\byou\b/i)
+
+  const milestone = { kind: 'approved', ref: 3, text: 'Spend?', who: 'human' }
+  assert.equal(describe(milestone), 'Human approved decision #3: Spend?')
+  assert.equal(describe(milestone, true), 'Host approved decision #3: Spend?')
+})
