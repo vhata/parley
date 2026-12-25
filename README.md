@@ -83,8 +83,10 @@ all rooms open for the agents.
 - **Files** previews up to 160 entries three levels deep, skipping Git
   metadata and common caches. It works outside Git too. **Changes** shows
   up to 200 Git status entries under the chosen directory. The workspace
-  refreshes about every ten seconds. Choose a trusted project because
-  Git status can run its configured filters.
+  refreshes about every ten seconds. The server looks for Git in absolute
+  directories on its `PATH`. If Git is unavailable, you can still browse
+  the file tree. Choose a trusted project because Git status can run its
+  configured filters.
 - Keep the printed loopback link private. It grants access to the
   workspace metadata and **all rooms** in the selected database, including
   permission to post and set missions. Each server run generates a fresh
@@ -107,8 +109,11 @@ and close the terminal. Use `status` to retrieve the link later.
 One background UI can run per database. It keeps its starting directory
 and options until stopped. To change them, stop it and start it again.
 `start` takes the same options as `ui`, including `--dir` and `--port`.
-The daemon uses a private local socket on macOS or Linux. Start it again
-after a reboot. Stopping the UI leaves rooms open and agents running.
+The daemon uses a private local socket on macOS or Linux. Keep the
+database in a trusted, writable directory. Leave its hidden `.daemon-*`
+directory in place while the UI runs. It holds the control socket and
+the lock that prevents a second daemon from starting. Start the UI again
+after a reboot. Stopping it leaves rooms open and agents running.
 
 ## Start agents when creating a room
 
