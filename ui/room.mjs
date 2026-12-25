@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 
 export class InputError extends Error {
@@ -20,6 +21,33 @@ const roomEvent = room => `coalesce((SELECT body FROM msgs
   ORDER BY id DESC LIMIT 1), '')`
 const locked = "('ROOM CLOSED', 'ROOM ARCHIVED')"
 const mission = "sender = '@parley' AND substr(body, 1, 11) = 'MISSION by '"
+
+const handlePool = [
+  'Pip', 'Moss', 'Toad', 'Thimble', 'Lark', 'Twig', 'Noodle', 'Fig',
+  'Sprout', 'Waffle', 'Puck', 'Mochi', 'Wisp', 'Bean', 'Juniper', 'Doodle',
+  'Poppy', 'Ziggy', 'Clover', 'Cricket', 'Acorn', 'Wren', 'Otter', 'Pebble'
+]
+
+function pickHandles(history, count) {
+  const taken = new Set()
+  for (const { sender, event } of history) {
+    taken.add(sender.toLowerCase())
+    if (!event) continue
+    const rename = /^RENAME (\S+) /.exec(event)
+    if (rename) taken.add(rename[1].toLowerCase())
+    const launch = /^AGENTS REQUESTED · Claude \d+ · Codex \d+ · (.+)$/.exec(event)
+    if (launch) for (const name of launch[1].split(' ')) taken.add(name.toLowerCase())
+  }
+
+  const handles = []
+  for (let round = 1; handles.length < count; round++) {
+    const available = handlePool.map(name => round === 1 ? name : name + round)
+      .filter(name => !taken.has(name.toLowerCase()))
+    while (available.length && handles.length < count)
+      handles.push(available.splice(randomInt(available.length), 1)[0])
+  }
+  return handles
+}
 
 function defaultRoom(rooms) {
   const pick = rooms.find(r => !r.closed) ?? rooms.find(r => !r.archived)
@@ -44,6 +72,8 @@ export function openRooms(path) {
     WHERE room = ? AND id > ? ORDER BY id LIMIT 200`)
   const version = db.prepare(`SELECT coalesce(max(id), 0) AS id FROM msgs
     WHERE room = ? AND ${mission}`)
+  const history = db.prepare(`SELECT sender, CASE WHEN sender = '@parley' THEN body END AS event
+    FROM msgs WHERE room = ?`)
   const append = db.prepare(`INSERT INTO msgs (room, sender, body)
     SELECT ?, ?, ? WHERE ${roomEvent('?')} NOT IN ${locked}`)
 
@@ -65,9 +95,20 @@ export function openRooms(path) {
           !db.prepare("SELECT 1 FROM msgs WHERE room = ? AND sender = 'human' LIMIT 1").get(room)) {
           throw new InputError('Set a mission or post instructions before starting agents.')
         }
-        if (request && !append.run(room, '@parley', request, room).changes)
-          throw new InputError('This room is closed.', 409)
+        // Reserve the handles in the same transaction as the snapshot check.
+        // The next batch may arrive before any of these agents has posted.
+        let handles
+        if (request) {
+          const { claude, codex } = request
+          if (![claude, codex].every(n => Number.isInteger(n) && n >= 0) || claude + codex > 6)
+            throw new InputError('Choose up to six agents.')
+          handles = pickHandles(history.iterate(room), claude + codex)
+          const event = `AGENTS REQUESTED · Claude ${claude} · Codex ${codex} · ${handles.join(' ')}`
+          if (!append.run(room, '@parley', event, room).changes)
+            throw new InputError('This room is closed.', 409)
+        }
         db.exec('COMMIT')
+        return handles
       } catch (error) {
         db.exec('ROLLBACK')
         throw error

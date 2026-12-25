@@ -93,7 +93,14 @@ test('only a confirmed same-origin creation starts the fake provider', { timeout
   for (let i = 0; i < 100; i++) {
     const { messages } = await get('/state?room=new')
     if (messages.some(m => m.body.startsWith('AGENT EXITED claude'))) {
-      assert.equal(messages.filter(m => m.body === 'Checking in from claude').length, 1)
+      const request = messages.find(m => m.body.startsWith('AGENTS REQUESTED'))
+      const posts = messages.filter(m => m.body === 'Checking in from claude')
+      assert.equal(posts.length, 1)
+      const handle = posts[0].sender
+      assert.match(handle, /^[A-Z][a-z]{1,7}$/)
+      assert.equal(request.body, 'AGENTS REQUESTED · Claude 1 · Codex 0 · ' + handle)
+      assert.ok(messages.some(m => m.body === 'AGENT STARTED claude ' + handle && m.id > request.id))
+      assert.ok(messages.some(m => m.body === 'AGENT EXITED claude ' + handle + ' (exit 0)'))
       return
     }
     await delay(30)

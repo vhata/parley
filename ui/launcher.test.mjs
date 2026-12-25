@@ -34,7 +34,7 @@ ${tail}
 `, { mode: 0o700 })
   }
   const events = []
-  const options = { room: "it's $(not a command)", dir, claude: 0, codex: 0,
+  const options = { room: "it's $(not a command)", dir, claude: 0, codex: 0, handles: ['Pip'],
     prompt: "Join my room\n'$(not a command)'\n", record: body => events.push(body) }
   async function waitForExits(n) {
     for (let i = 0; i < 200; i++) {
@@ -50,7 +50,8 @@ test('a mixed team gets individual handles, the project, database and exact stdi
   const { home, bin, data, db, options, stub, events, waitForExits } = fixture(t)
   for (const kind of ['claude', 'codex'])
     stub(kind, 'i=0; while [ ! -e "$HOME/ready" ]; do i=$((i+1)); [ "$i" -lt 80 ] || exit 1; /bin/sleep 0.05; done')
-  const result = await launchAgents({ ...options, claude: 1, codex: 2 })
+  const reserved = ['Pip', 'Moss', 'Toad2']
+  const result = await launchAgents({ ...options, claude: 1, codex: 2, handles: reserved })
   assert.deepEqual(result, { started: 3, failed: 0 })
   assert.equal(events.length, 3)
   writeFileSync(join(home, 'ready'), '')
@@ -59,17 +60,18 @@ test('a mixed team gets individual handles, the project, database and exact stdi
   for (const event of events.slice(0, 3)) {
     assert.match(event, /^AGENT STARTED (claude|codex) \S+$/)
     const [, , kind, handle] = event.split(' ')
+    assert.equal(kind, handle === 'Pip' ? 'claude' : 'codex')
     handles.add(handle)
     const args = readFileSync(join(home, handle + '.args'), 'utf8').trimEnd().split('\n')
     const cli = fileURLToPath(new URL('../parley', import.meta.url))
     assert.deepEqual(args, [join(bin, kind), options.dir, options.room, db, cli,
       ...kind === 'codex' ? ['exec', '--add-dir', data, '-'] : ['--print']])
     const text = readFileSync(join(home, handle + '.prompt'), 'utf8')
-    assert.ok(text.includes(handle))
+    assert.ok(text.startsWith('Your assigned Parley handle is ' + handle + '.'))
     assert.ok(text.endsWith(options.prompt))
     assert.ok(events.includes(`AGENT EXITED ${kind} ${handle} (exit 0)`))
   }
-  assert.equal(handles.size, 3)
+  assert.deepEqual(handles, new Set(reserved))
 })
 
 test('agents see the same repository as the workspace when started from a Git hook', async t => {
@@ -115,10 +117,11 @@ test('agents retain Git policy and configuration but drop repository overrides',
 test('reports missing executables and unsuccessful exits without sharing child output', async t => {
   const { options, stub, events, waitForExits } = fixture(t)
   stub('claude', 'exit 42')
-  assert.deepEqual(await launchAgents({ ...options, claude: 1, codex: 1 }), { started: 1, failed: 1 })
+  assert.deepEqual(await launchAgents({ ...options, claude: 1, codex: 1, handles: ['Pip', 'Moss'] }),
+    { started: 1, failed: 1 })
   await waitForExits(1)
-  assert.ok(events.some(e => e.startsWith('AGENT FAILED codex ')))
-  assert.ok(events.some(e => e.startsWith('AGENT EXITED claude ') && e.endsWith('(exit 42)')))
+  assert.ok(events.some(e => e.startsWith('AGENT FAILED codex Moss ')))
+  assert.ok(events.includes('AGENT EXITED claude Pip (exit 42)'))
   assert.doesNotMatch(events.join('\n'), /private-data/)
 })
 
@@ -172,5 +175,6 @@ test('rejects invalid counts before launching any process', async t => {
   for (const claude of [-1, 0.5, '1', 6]) {
     await assert.rejects(launchAgents({ ...options, claude, codex: 1 }), RangeError)
   }
+  await assert.rejects(launchAgents({ ...options, claude: 2 }), RangeError)
   assert.deepEqual(events, [])
 })

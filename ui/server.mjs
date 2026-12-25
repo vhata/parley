@@ -93,8 +93,8 @@ async function startRoom({ room, goal = '', claude = 0, codex = 0, workflow = fa
   if (!base && !goal.trim()) throw new InputError('Set a mission for your agents.')
   const { launchAgents } = await import('./launcher.mjs')
   const prompt = await invitation(room, workflow)
-  db.prepareRoom(room, goal.trim(), base, `AGENTS REQUESTED · Claude ${claude} · Codex ${codex}`)
-  return launchAgents({ room, dir, claude, codex, prompt, record: body => db.record(room, body) })
+  const handles = db.prepareRoom(room, goal.trim(), base, { claude, codex })
+  return launchAgents({ room, dir, claude, codex, handles, prompt, record: body => db.record(room, body) })
 }
 
 let origin

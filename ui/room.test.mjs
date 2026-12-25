@@ -17,8 +17,47 @@ function fixture(t) {
     db.close()
     rmSync(dir, { recursive: true })
   })
-  return { db, client }
+  return { db, client, path }
 }
+
+const team = { claude: 1, codex: 2 }
+
+test('launches reserve short room handles before posts and avoid every alias and sender', t => {
+  const { db, client, path } = fixture(t)
+  const second = openRooms(path)
+  t.after(() => second.close())
+  const room = 'launch'
+  const add = db.prepare('INSERT INTO msgs(room, sender, body) VALUES (?, ?, ?)')
+  add.run(room, 'pIP', 'Here')
+  add.run(room, 'Ada Lovelace', 'Working')
+  add.run(room, '@parley', 'RENAME MoSs Ada Lovelace')
+  add.run(room, '@parley', 'RENAME - Ada Lovelace')
+  add.run(room, '@parley', 'RENAME OtTER human')
+  add.run(room, '@parley', 'AGENTS REQUESTED · Claude 1 · Codex 0 · toAd')
+  add.run(room, '@parley', 'AGENTS REQUESTED · Claude 1 · Codex 0')
+  add.run(room, 'human', 'RENAME Thimble Ada Lovelace')
+  add.run('elsewhere', 'Thimble', 'Here')
+  // Reservations and aliases may be outside the most recent page of history.
+  for (let i = 0; i < 201; i++) add.run(room, 'human', 'More')
+  let base = add.run(room, 'PIP2', 'Here').lastInsertRowid
+  const handles = []
+  for (let i = 0; i < 10; i++) {
+    const batch = (i % 2 ? second : client).prepareRoom(room, '', base, { claude: 3, codex: 3 })
+    assert.equal(batch.length, 6)
+    const events = client.read(room, base).messages
+    assert.equal(events.length, 1)
+    assert.equal(events[0].sender, '@parley')
+    assert.equal(events[0].body, 'AGENTS REQUESTED · Claude 3 · Codex 3 · ' + batch.join(' '))
+    if (!i) assert.throws(() => second.prepareRoom(room, '', base, team), /changed/)
+    base = events[0].id
+    handles.push(...batch)
+  }
+  assert.equal(new Set(handles.map(h => h.toLowerCase())).size, handles.length)
+  assert.ok(handles.slice(0, 6).every(h => /^[A-Z][a-z]{1,7}$/.test(h)))
+  assert.ok(handles.some(h => /2$/.test(h)))
+  assert.ok(handles.includes('Thimble'))
+  for (const reserved of ['Pip', 'Moss', 'Otter', 'Toad', 'Pip2']) assert.ok(!handles.includes(reserved))
+})
 
 test('human posts and mission revisions share the existing log and respect other writers', t => {
   const { db, client } = fixture(t)
@@ -52,23 +91,26 @@ test('human posts and mission revisions share the existing log and respect other
   assert.equal(client.read(null, 0).messages[0].body, 'Legacy name')
 
   const fresh = 'new room'
-  client.prepareRoom(fresh, 'Find it', 0, 'AGENTS REQUESTED')
+  assert.throws(() => client.prepareRoom(fresh, 'Find it', 0, { claude: 6, codex: 1 }), /up to six/)
+  assert.deepEqual(client.read(fresh, 0).messages, [])
+  const names = client.prepareRoom(fresh, 'Find it', 0, team)
   assert.throws(() => client.prepareRoom(fresh, '', 0), /already exists/)
   const entries = client.read(fresh, 0).messages
-  assert.deepEqual(entries.map(m => m.body), ['ROOM CREATED', 'MISSION by human\nFind it', 'AGENTS REQUESTED'])
+  assert.deepEqual(entries.map(m => m.body), ['ROOM CREATED', 'MISSION by human\nFind it',
+    'AGENTS REQUESTED · Claude 1 · Codex 2 · ' + names.join(' ')])
   const base = entries.at(-1).id
-  client.prepareRoom(fresh, '', base, 'AGENTS REQUESTED')
-  assert.throws(() => client.prepareRoom(fresh, '', base, 'AGENTS REQUESTED'), /changed/)
+  client.prepareRoom(fresh, '', base, team)
+  assert.throws(() => client.prepareRoom(fresh, '', base, team), /changed/)
   client.record(fresh, 'AGENT STARTED')
   const close = event.run(fresh, 'ROOM CLOSED').lastInsertRowid
-  assert.throws(() => client.prepareRoom(fresh, '', close, 'AGENTS REQUESTED'), /closed/)
+  assert.throws(() => client.prepareRoom(fresh, '', close, team), /closed/)
   assert.equal(client.record(fresh, 'AGENT EXITED'), 0)
   assert.deepEqual(client.read(fresh, close).messages, [])
   client.prepareRoom('untitled', '', 0)
   const empty = client.read('untitled', 0).messages[0]
-  assert.throws(() => client.prepareRoom('untitled', '', empty.id, 'AGENTS REQUESTED'), /mission/)
+  assert.throws(() => client.prepareRoom('untitled', '', empty.id, team), /mission/)
   const { id: instructions } = client.post({ ...reply, room: 'untitled', body: 'Start work' })
-  client.prepareRoom('untitled', '', instructions, 'AGENTS REQUESTED')
+  client.prepareRoom('untitled', '', instructions, team)
 })
 
 test('archived rooms keep history, leave the default selection and reopen in place', t => {
@@ -87,7 +129,7 @@ test('archived rooms keep history, leave the default selection and reopen in pla
   assert.equal(history.rooms[0].archived, 1)
   assert.equal(history.rooms[0].closed, 1)
   assert.equal(history.messages.length, 3)
-  assert.throws(() => client.prepareRoom(room, '', history.rooms[0].latest, 'AGENTS REQUESTED'), /closed/)
+  assert.throws(() => client.prepareRoom(room, '', history.rooms[0].latest, team), /closed/)
   assert.equal(client.record(room, 'AGENT EXITED'), 0)
   assert.throws(() => client.post(reply), /closed/)
   assert.throws(() => client.post(edit), /closed/)
@@ -101,7 +143,7 @@ test('archived rooms keep history, leave the default selection and reopen in pla
   assert.equal(resumed.rooms[0].archived, 0)
   assert.equal(resumed.rooms[0].closed, 0)
   assert.equal(resumed.messages[0].body, 'ROOM REOPENED')
-  client.prepareRoom(room, '', resumed.rooms[0].latest, 'AGENTS REQUESTED')
+  client.prepareRoom(room, '', resumed.rooms[0].latest, team)
   assert.equal(client.record(room, 'AGENT STARTED'), 1)
   event.run(room, 'ROOM CLOSED')
   assert.equal(client.record(room, 'AGENT EXITED'), 0)

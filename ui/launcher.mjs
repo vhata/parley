@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,17 +26,18 @@ function codexArgs(db) {
 
 // Only the human-confirmed server route calls this. The room and invitation
 // are data. Neither can supply an executable, flags or a shell command.
-export async function launchAgents({ room, dir, prompt, claude, codex, record }) {
+export async function launchAgents({ room, dir, prompt, claude, codex, handles, record }) {
   if (![claude, codex].every(n => Number.isInteger(n) && n >= 0) || claude + codex > 6)
     throw new RangeError('Choose up to six agents.')
+  if (!Array.isArray(handles) || handles.length !== claude + codex)
+    throw new RangeError('Each agent needs a reserved handle.')
   const db = resolve(process.env.PARLEY_DB)
   const dirs = absolutePathEntries()
   const env = { ...process.env, PARLEY_DB: db, PARLEY_ROOM: room,
     PATH: [checkout, ...dirs].join(delimiter) }
   for (const key of repositoryOverrides) delete env[key]
 
-  function start(kind) {
-    const handle = kind + '-' + randomBytes(6).toString('hex')
+  function start(kind, handle) {
     const input = `Your assigned Parley handle is ${handle}. Use this handle for every post in place of YOUR_HANDLE. Use the parley command on PATH with the inherited PARLEY_DB.\n\n${prompt}`
     function report(event, detail = '') {
       // Exit events can arrive long after the HTTP request has ended.
@@ -71,8 +71,7 @@ export async function launchAgents({ room, dir, prompt, claude, codex, record })
     })
   }
 
-  const results = await Promise.all(Array.from({ length: claude + codex },
-    (_, i) => start(i < claude ? 'claude' : 'codex')))
+  const results = await Promise.all(handles.map((handle, i) => start(i < claude ? 'claude' : 'codex', handle)))
   const started = results.filter(Boolean).length
   return { started, failed: results.length - started }
 }
