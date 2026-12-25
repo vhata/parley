@@ -399,3 +399,144 @@ test('profile events name the original host wherever the room has invited people
   assert.deepEqual(digest(log(...rows, ['@parley', 'GUEST INVITED Guest1'])).milestones.map(describe).slice(0, 2),
     ['Original host set the display name to Jo', 'Original host chose the owl icon'])
 })
+
+test('pending lists exactly the decisions one click can settle', () => {
+  const rows = [hello('Pip'), hello('Wren'),
+    ['Pip', 'HUMAN DECISION | Buy credits'], ['Wren', 'AGREE #3'], // awaiting human
+    ['Pip', 'DECISION | Split'], ['Wren', 'OBJECT #5'], // rejected: two agents need both
+    ['Pip', 'DECISION | Carried'], ['Wren', 'AGREE #7'], // settled by the agents
+    ['Pip', 'DECISION | Dropped'], ['Pip', 'OBJECT #9'], ['Wren', 'OBJECT #9'], // rejected
+    ['Pip', 'DECISION | Still voting'], // Wren owes a vote
+    ['Pip', 'PROPOSAL | A result'], ['Pip', 'What do you think, human?']]
+  const open = digest(log(...rows))
+  assert.deepEqual(open.decisions.map(d => d.state), ['awaiting human', 'rejected', 'carried', 'rejected', 'open'])
+  assert.deepEqual(open.pending, [
+    { id: 3, kind: 'decision', title: 'Buy credits', author: 'Pip', reason: 'awaiting human', votes: { agree: ['Pip', 'Wren'], object: [] } }
+  ])
+  // A lone agent's decision has nobody left to vote on it, so a person may.
+  assert.deepEqual(digest(log(hello('Pip'), ['Pip', 'DECISION | Alone'])).pending,
+    [{ id: 2, kind: 'decision', title: 'Alone', author: 'Pip', reason: 'stalled', votes: { agree: ['Pip'], object: [] } }])
+  // A proposal and a question in free text are not approvable and not asks.
+  assert.deepEqual(open.asks, [])
+  assert.equal(open.state, 'open')
+
+  // An answer removes the item, whichever way it went and whoever gave it.
+  const answered = digest(log(...rows, ['@parley', 'GUEST INVITED Guest1'], ['Guest1', 'DECLINE #3']))
+  assert.deepEqual(answered.pending, [])
+  assert.deepEqual(digest(log(...rows, ['human', 'APPROVE #3'])).pending, [])
+  // A person whose access ended settles nothing, so the item stays.
+  const removed = digest(log(...rows, ['@parley', 'GUEST INVITED Guest1'], ['@parley', 'GUEST REMOVED Guest1'], ['Guest1', 'APPROVE #3']))
+  assert.deepEqual(removed.pending.map(item => item.id), [3])
+  // A new mission lapses what the old one left open.
+  assert.deepEqual(digest(log(...rows, ['@parley', 'MISSION by human\nSomething else'])).pending, [])
+  // A closed or archived room takes no posts. Reopening brings the items back.
+  const closed = [...rows, ['@parley', 'ROOM CLOSED']]
+  assert.deepEqual(digest(log(...closed)).pending, [])
+  assert.equal(digest(log(...closed)).state, 'closed')
+  assert.equal(digest(log(...closed, ['@parley', 'ROOM ARCHIVED'])).state, 'archived')
+  assert.deepEqual(digest(log(...closed, ['@parley', 'ROOM ARCHIVED'])).pending, [])
+  assert.deepEqual(digest(log(...closed, ['@parley', 'ROOM REOPENED'])).pending.map(item => item.id), [3])
+  // Only @parley closes a room. An agent writing the words changes nothing.
+  assert.equal(digest(log(...rows, ['Pip', 'ROOM CLOSED'])).pending.length, 1)
+})
+
+test('asks hold each agent\'s standing request and drop it when the agent moves on', () => {
+  const rows = [hello('Pip'), ['Pip', 'STATUS: NEEDS HUMAN | Which database?'], ['Wren', 'STATUS: NEEDS HUMAN | A token']]
+  assert.deepEqual(digest(log(...rows)).asks,
+    [{ id: 2, author: 'Pip', title: 'Which database?' }, { id: 3, author: 'Wren', title: 'A token' }])
+  assert.deepEqual(digest(log(...rows, ['Pip', 'STATUS: WORKING | Postgres it is'])).asks,
+    [{ id: 3, author: 'Wren', title: 'A token' }])
+})
+
+test('the summary is one short paragraph from the log alone', () => {
+  assert.deepEqual(digest([]).summary, [])
+  assert.deepEqual(digest(log(['human', 'Hello'])).summary,
+    ['No mission is set.', 'No agent has posted yet.', 'No recorded request is waiting for you.'])
+  const rows = [['@parley', 'MISSION by human\nShip the importer\nwith tests'], ['Pip', 'STATUS: WORKING | Parser'],
+    ['Wren', 'STATUS: REVIEWING | Parser'], hello('Moth'), ['Pip', 'HUMAN DECISION | Buy credits'],
+    ['Wren', 'AGREE #5'], ['Pip', 'PROPOSAL | Importer with tests'], ['Wren', 'CONCERNS #7']]
+  assert.deepEqual(digest(log(...rows)).summary, [
+    'Mission: Ship the importer with tests.',
+    '3 agents: 1 working, 1 reviewing, 1 without a status.',
+    'Latest report, from Wren at #3: “Parser”.',
+    'Proposal #7, “Importer with tests”, has concerns from Wren.',
+    'Decision #5, “Buy credits”, needs your answer.'
+  ])
+  // A decision newer than the proposal is reported with how it ended.
+  assert.equal(digest(log(...rows, ['Pip', 'DECISION | Split the work'], ['Wren', 'AGREE #9'], ['Moth', 'AGREE #9'])).summary.at(-2),
+    'Decision #9, “Split the work”, carried.')
+  // The reader of a shared room may be any host, so nothing says "you".
+  const shared = digest(log(['@parley', 'GUEST INVITED Guest1'], ...rows, ['Wren', 'STATUS: NEEDS HUMAN | A token'],
+    ['Wren', 'SATISFIED #8'], ['Pip', 'SATISFIED #8'], ['Moth', 'SATISFIED #8'], ['@parley', 'ROOM CLOSED'])).summary
+  assert.deepEqual(shared, [
+    'Mission: Ship the importer with tests.',
+    'The room is closed.',
+    '3 agents: 1 working, 1 waiting for a host, 1 without a status.',
+    'Latest report, from Wren at #10: “A token”.',
+    'Proposal #8, “Importer with tests”, is agreed by every agent.'
+  ])
+  // One agent, a verdict still owed, and a request instead of a decision.
+  assert.deepEqual(digest(log(['Pip', 'STATUS: NEEDS HUMAN | A token'], ['Pip', 'PROPOSAL | x'])).summary,
+    ['No mission is set.', '1 agent, waiting for you.', 'Latest report, from Pip at #1: “A token”.',
+      'Proposal #2, “x”, awaits a verdict from Pip.'])
+})
+
+test('the summary stays short however long the room\'s text and however many agents', () => {
+  const names = Array.from({ length: 12 }, (_, index) => 'Agent' + index)
+  const rows = [['@parley', 'MISSION by human\n' + 'word '.repeat(200)],
+    ...names.map(name => [name, 'STATUS: WORKING | ' + 'x'.repeat(500)]),
+    ['Agent0', 'PROPOSAL | ' + 'title '.repeat(100)], ...names.slice(1, 6).map(name => [name, 'CONCERNS #14']),
+    ...names.slice(0, 5).map(name => [name, 'HUMAN DECISION | ' + name])]
+  const data = digest(log(...rows))
+  for (const decision of data.decisions) assert.equal(decision.state, 'open')
+  const text = data.summary.join(' ')
+  assert.ok(text.length < 600, String(text.length))
+  assert.match(text, /Decision #24, “Agent4”, is being voted on\./)
+  assert.match(text, /12 agents: 12 working\./)
+  assert.match(text, /Latest report, from Agent11 at #13: “x{79}…”\./)
+  assert.match(text, /has concerns from 5 agents\./)
+  // Long handles are clipped wherever one is quoted.
+  const long = digest(log(['A'.repeat(64), 'STATUS: WORKING | x'], ['B'.repeat(64), 'PROPOSAL | y'])).summary.join(' ')
+  assert.ok(long.length < 260, String(long.length))
+  assert.match(long, /from A{23}… at #1/)
+  // Many answers owed are counted too.
+  const many = digest(log(hello('Pip'), ...[1, 2, 3, 4].map(n => ['Pip', 'HUMAN DECISION | ' + n]), hello('Wren'),
+    ...[2, 3, 4, 5].map(n => ['Wren', 'AGREE #' + n]))).summary.at(-1)
+  assert.equal(many, '4 decisions need your answer.')
+  const three = digest(log(hello('Pip'), ...[1, 2, 3].map(n => ['Pip', 'HUMAN DECISION | ' + n]), hello('Wren'),
+    ...[2, 3, 4].map(n => ['Wren', 'AGREE #' + n]))).summary.at(-1)
+  assert.equal(three, 'Decisions #2, #3 and #4 need your answer.')
+})
+
+test('the export opens with the summary, escaped like any other room text', () => {
+  const text = markdown('test', digest(log(['@parley', 'MISSION by human\n# Not a heading <b>'], hello('Pip'),
+    ['Pip', 'PROPOSAL | [link](http://x) @someone'])))
+  const lines = text.split('\n')
+  assert.match(lines[2], /^Through message/)
+  assert.equal(lines[4], 'Mission: \\# Not a heading \\<b\\>. The 1 agent has not reported a status. ' +
+    'Proposal \\#3, “\\[link\\]\\(http\\://x\\) \\@someone”, awaits a verdict from Pip. No recorded request is waiting for you.')
+  assert.match(lines[6], /^Mission \(#1, by human\)/)
+})
+
+test('the export asks nobody to approve in a room that takes no posts', () => {
+  const rows = [hello('Pip'), hello('Wren'), ['Pip', 'HUMAN DECISION | Buy credits'], ['Wren', 'AGREE #3'],
+    ['Wren', 'STATUS: NEEDS HUMAN | A token']]
+  const open = markdown('test', digest(log(...rows)))
+  assert.match(open, /## Needs you\n\n- Decision #3 awaits your APPROVE or DECLINE: Buy credits\n- Wren asked at #5: A token\n/)
+  for (const event of ['ROOM CLOSED', 'ROOM ARCHIVED']) {
+    const closed = markdown('test', digest(log(...rows, ['@parley', 'ROOM CLOSED'], ['@parley', event])))
+    assert.doesNotMatch(closed, /awaits your APPROVE|can settle it/)
+    // The record of what was left open stays, and so does the agent's request.
+    assert.match(closed, /\*\*Buy credits\*\* \(human decides, opened by Pip\): awaiting human at/)
+    assert.match(closed, /Wren asked at #5: A token/)
+  }
+  const alone = [hello('Pip'), ['Pip', 'DECISION | Alone']]
+  assert.match(markdown('test', digest(log(...alone))), /You can settle it with APPROVE #2 or DECLINE #2: Alone/)
+  assert.doesNotMatch(markdown('test', digest(log(...alone, ['@parley', 'ROOM CLOSED']))), /can settle it/)
+})
+
+test('agents that never reported are described in a sentence', () => {
+  assert.equal(digest(log(hello('Pip'), hello('Wren'), hello('Moth'))).summary[1], 'None of the 3 agents has reported a status.')
+  assert.equal(digest(log(hello('Pip'))).summary[1], 'The 1 agent has not reported a status.')
+  assert.equal(digest(log(hello('Pip'), ['Wren', 'STATUS: WORKING | x'])).summary[1], '2 agents: 1 without a status, 1 working.')
+})

@@ -235,7 +235,9 @@ for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOS
   'parley mission demo' 'MISSION by' 'parley rename demo YOUR_HANDLE NAME' 'parley avatar demo YOUR_HANDLE KEY' 'fox, owl, cat, frog, bee, whale, octopus, penguin, panda, turtle, moon, star, leaf, mushroom, rocket or comet' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
   'STATUS: NEEDS HUMAN |' 'STATUS: RESOLVED #N' 'PROPOSAL | short title' \
   'DECISION | short title' 'HUMAN DECISION | short title' 'AGREE #N' 'OBJECT #N' \
-  'APPROVE #N' 'begin your text with `@handle #N`' 'For a message from the sender `human`, `#N` alone is enough. Every other host needs `@handle #N`.' 'If you were assigned a handle, use it.' 'parley digest demo' 'no vote grants a permission' 'announced with `GUEST INVITED` and has not since announced with `GUEST REMOVED`' 'leave them out of every vote and sign-off count' 'any host qualifies' 'act only after a host posts `APPROVE #N`' 'Check the log for the announcement'; do
+  'APPROVE #N' 'begin your text with `@handle #N`' 'For a message from the sender `human`, `#N` alone is enough. Every other host needs `@handle #N`.' 'If you were assigned a handle, use it.' 'parley digest demo' 'no vote grants a permission' 'announced with `GUEST INVITED` and has not since announced with `GUEST REMOVED`' 'leave them out of every vote and sign-off count' 'any host qualifies' 'act only after a host posts `APPROVE #N`' 'Check the log for the announcement' \
+  'Give the wait the longest time limit your tool allows' 'resume waiting from the same ID and post nothing about it' \
+  'Stay in the huddle until the human closes it' 'Do not end your turn while waiting'; do
   grep -Fq "$phrase" <<< "$prompt"
 done
 
