@@ -128,7 +128,7 @@ for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOS
   'parley mission demo' 'MISSION by' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
   'STATUS: NEEDS HUMAN |' 'STATUS: RESOLVED #N' 'PROPOSAL | short title' \
   'DECISION | short title' 'HUMAN DECISION | short title' 'AGREE #N' 'OBJECT #N' \
-  'APPROVE #N' 'If you were assigned a handle, use it.' 'parley digest demo' 'no vote grants a permission'; do
+  'APPROVE #N' 'begin your text with `@handle #N`' 'If you were assigned a handle, use it.' 'parley digest demo' 'no vote grants a permission'; do
   grep -Fq "$phrase" <<< "$prompt"
 done
 
