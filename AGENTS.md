@@ -53,6 +53,10 @@ Rules for tests:
   `~/bin/parley` and they may be in a huddle that depends on it. Run the
   checkout's own `./parley` with `PARLEY_DB` pointing at a scratch file.
 - Use headless browsers only. Open no windows on the developer's desktop.
+- The browser and server tests run `parley` with a `PATH` that holds only
+  the few tools their fixtures list. A new external command in the script
+  fails those steps and passes `./test.sh`. Use a shell builtin, or add
+  the tool to the fixture in the same change.
 - The scripts must run under the Bash 3.2 that ships with macOS as well as
   a current Bash.
 
@@ -74,8 +78,10 @@ is required under Blocked and forbidden under Ready. Write these three
 fields exactly as shown: two spaces, a dash, the name with its capitals,
 a colon and a space. The check rejects a line that begins with one of the
 three names in other capitals, at another indentation, with another list
-marker or none, or with different spacing inside the name or round the
-colon, so that a blocker written that way cannot pass as evidence. It
+marker or none, in a quote or in emphasis, or with different spacing
+inside the name or round the colon, so that a blocker written that way
+cannot pass as evidence. A no-break space or a control character counts
+as a space, in a field's value too. It
 does not parse Markdown beyond that. Other lines indented under an entry
 are free-form evidence, and nothing else may appear in a section.
 `./todo-check.sh` enforces this and runs in the gate.

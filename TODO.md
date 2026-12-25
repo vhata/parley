@@ -22,6 +22,11 @@ id in the commit message, so `git log` holds the history.
   - Starting point: `parley daemon start --allow-agents` in a scratch project, then New room with one agent of each kind. README section "Start agents when creating a room" lists the permissions each provider needs.
   - Acceptance: each launched agent's first post appears under the handle named in its `AGENT STARTED` event, and README records the permission settings that were needed.
   - Blocked by: a real launch spends money on the maintainer's accounts, so it is theirs to run or approve.
+- `digest-on-github`: **Confirm that a hostile digest shows no link, mention or formula on GitHub.** The export escapes room text for CommonMark, and nobody has seen how GitHub's own pass over the rendered page treats `\@name` or an escaped e-mail address.
+  - Source: adversarial review of 62a2fc8, room `parley` #259, 2026-12-25
+  - Starting point: `plain` in `ui/decisions.mjs` and the test "addresses, mentions and list markers in room text stay plain text in the export". Save `parley digest` of a room whose titles hold a URL, a `www.` host, an e-mail address, `@octocat` and `$$x$$`, and view the file on GitHub.
+  - Acceptance: the rendered file has no link, mention or formula that came from room text, or `plain` changes until it has none and the test covers the difference.
+  - Blocked by: a push to GitHub, which is the maintainer's to make.
 
 ## Ready
 
