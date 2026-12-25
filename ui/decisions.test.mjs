@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { digest, markdown, markerOf, needed } from './decisions.mjs'
+import { describe, digest, markdown, markerOf, needed } from './decisions.mjs'
 
 // Builds a log from [sender, body] pairs, numbering messages from 1.
 const log = (...rows) => rows.map(([sender, body], index) =>
@@ -144,4 +144,45 @@ test('milestones are the few events worth catching up on, each tied to its messa
   assert.match(open, /## Needs you\n\n- Decision #3 awaits your APPROVE or DECLINE: Buy credits\n- B asked at #5: Token expired\n/)
   assert.match(open, /- #6 \*\*Pivot\*\* \(opened by A\): open, 1 of 2 needed, waiting on B\. Agree: A\. Object: nobody\./)
   assert.equal(markdown('empty', digest([])), '# Huddle digest: empty\n\nNo messages yet.\n')
+})
+
+test('a reference names exactly one message', () => {
+  for (const body of ['APPROVE #12', 'APPROVE #12, go ahead', 'APPROVE #12.', 'APPROVE #12. Go', 'APPROVE #12)', 'APPROVE #12\nyes'])
+    assert.equal(markerOf(body)?.ref, 12, body)
+  for (const body of ['APPROVE #12oops', 'APPROVE #12.5', 'APPROVE #123', 'APPROVE #12-13', 'APPROVE #12,13', 'APPROVE #12#13', 'APPROVE #1_2'])
+    assert.notEqual(markerOf(body)?.ref, 12, body)
+})
+
+test('an unsettled decision lapses with its mission and can no longer be carried or approved', () => {
+  const mission = text => ['@parley', 'MISSION by human\n' + text]
+  const data = digest(log(mission('First'), hello('A'), hello('B'),
+    ['A', 'DECISION | Pivot'], ['A', 'HUMAN DECISION | Buy credits'], ['B', 'AGREE #5'],
+    ['A', 'DECISION | Split the work'], ['B', 'AGREE #7'],
+    mission('Second'), ['B', 'AGREE #4'], ['human', 'APPROVE #5'], ['human', 'APPROVE #4']))
+  assert.deepEqual(data.decisions.map(d => [d.id, d.state, d.settled.id]),
+    [[4, 'lapsed', 9], [5, 'lapsed', 9], [7, 'carried', 8]])
+  assert.deepEqual(data.decisions[1].agree, ['A', 'B'])
+  assert.deepEqual(data.milestones.filter(m => m.kind === 'lapsed').map(m => [m.id, m.ref]), [[9, 4], [9, 5]])
+  assert.ok(!data.milestones.some(m => ['approved', 'carried'].includes(m.kind) && m.id > 9))
+  assert.match(markdown('r', data), /- #4 \*\*Pivot\*\* \(opened by A\): lapsed at #9\./)
+})
+
+test('room text cannot become markup in the export', () => {
+  const data = digest(log(
+    ['@parley', 'MISSION by <b>boss</b>\n# Not a heading ![x](http://e.example/a.png)'],
+    ['@parley', '<script>alert(1)</script>'],
+    ['[A](http://e.example)', 'STATUS: NEEDS HUMAN | <img src=x onerror=alert(1)> `code` *bold* &lt;'],
+    ['B', 'DECISION | ![pwn](http://e.example/b.png) <iframe src=//e.example>'],
+    ['B', 'PROPOSAL | [link](javascript:alert(1)) | table | ~~x~~ __y__']))
+  const text = markdown('# room <i>', data)
+  const body = text.split('\n').slice(1).join('\n')
+  // Outside the headings this module writes, every special character is escaped.
+  const bare = body.replace(/^## (Needs you|Decisions|Proposals|Timeline)$/gm, '')
+    .replace(/\*\*(?=\S)|(?<=\S)\*\*/g, '').replace(/\\./g, '').replace(/&amp;/g, '')
+  assert.doesNotMatch(bare, /[<>`*_[\]!|~&]/)
+  assert.doesNotMatch(bare, /^#/m)
+  assert.equal(text.split('\n')[0], '# Huddle digest: \\# room \\<i\\>')
+  assert.match(text, /\\!\\\[pwn\\\]\\\(http:\/\/e\.example\/b\.png\\\) \\<iframe src=\/\/e\.example\\>/)
+  assert.match(text, /&amp;lt;/)
+  assert.equal(describe(data.milestones.at(-1)), 'B proposed a result, #5: [link](javascript:alert(1)) | table | ~~x~~ __y__')
 })

@@ -9,7 +9,8 @@ export function markerOf(body) {
   const line = /^STATUS: /.test(lines[0]) ? lines[1] ?? '' : lines[0]
   let match = /^(HUMAN DECISION|DECISION|PROPOSAL)(?: \| (.*))?$/.exec(line)
   if (match) return { kind: match[1], title: (match[2] ?? '').trim() }
-  match = /^(AGREE|OBJECT|APPROVE|DECLINE|SATISFIED|CONCERNS) #(\d+)(?!\d)/.exec(line)
+  // "#12oops" and "#12.5" name no message, while "#12," and "#12." name 12.
+  match = /^(AGREE|OBJECT|APPROVE|DECLINE|SATISFIED|CONCERNS) #(\d+)(?=$|\s|[,.;:!?)](?:\s|$))/.exec(line)
   if (match) return { kind: match[1], ref: Number(match[2]) }
 }
 
@@ -65,9 +66,18 @@ export function digest(messages) {
       const next = missionOf(message)
       if (next) {
         mission = next
-        // A new mission asks for a new result, so earlier proposals lapse.
+        // A new mission asks for a new result, so earlier proposals lapse,
+        // and so does any decision the old mission left unsettled.
         for (const proposal of proposals) proposal.superseded = true
         note(message, 'mission', next.by, next.text)
+        for (const decision of decisions) {
+          if (!['open', 'awaiting human'].includes(decision.state)) continue
+          tally(decision, 'agree', 'object')
+          decision.state = 'lapsed'
+          decision.settled = { id: message.id, ts: message.ts }
+          decision.owed = []
+          note(message, 'lapsed', decision.by, decision.title, decision.id)
+        }
       } else {
         note(message, /^ROOM (CLOSED|ARCHIVED)$/.test(body) ? 'closed' : 'event', '@parley', firstLine(body))
       }
@@ -78,7 +88,7 @@ export function digest(messages) {
     if (sender === 'human') {
       const decision = mark && decisions.find(d => d.id === mark.ref)
       if (!decision || !['APPROVE', 'DECLINE'].includes(mark.kind)) continue
-      if (['approved', 'declined'].includes(decision.state)) continue
+      if (['approved', 'declined', 'lapsed'].includes(decision.state)) continue
       // The human's word settles any decision, whatever the agents voted.
       decision.state = mark.kind === 'APPROVE' ? 'approved' : 'declined'
       decision.settled = { id: message.id, ts: message.ts }
@@ -131,54 +141,61 @@ export function digest(messages) {
   return { mission, last, agents, waiting, decisions, proposals, milestones }
 }
 
-const names = list => list.length ? list.join(', ') : 'nobody'
-const oneLine = text => text.replace(/\s+/g, ' ').trim()
+// Room text is data. Escaped, it cannot become a heading, link, image or
+// HTML when the export is opened in a repository.
+const plain = text => String(text).replace(/\s+/g, ' ').trim()
+  .replace(/&/g, '&amp;').replace(/[\\`*_[\]<>!|~#()]/g, '\\$&')
+const names = list => list.length ? list.map(plain).join(', ') : 'nobody'
+const oneLine = plain
 
 function decisionLine(d) {
   const votes = `Agree: ${names(d.agree)}. Object: ${names(d.object)}.`
   const end = d.settled ? `${d.state} at #${d.settled.id}` : `open, ${d.agree.length} of ${d.needed} needed, waiting on ${names(d.owed)}`
-  return `- #${d.id} **${oneLine(d.title) || 'Untitled'}** (${d.gated ? 'human decides, ' : ''}opened by ${d.by}): ${end}. ${votes}`
+  return `- #${d.id} **${oneLine(d.title) || 'Untitled'}** (${d.gated ? 'human decides, ' : ''}opened by ${plain(d.by)}): ${end}. ${votes}`
 }
 
 function proposalLine(p) {
   const state = p.superseded ? 'superseded' : p.agreed ? 'agreed by everyone'
     : p.concerns.length ? `concerns from ${names(p.concerns)}` : `waiting on ${names(p.owed)}`
-  return `- #${p.id} **${oneLine(p.title) || 'Untitled'}** (by ${p.by}): ${state}. Satisfied: ${names(p.satisfied)}.`
+  return `- #${p.id} **${oneLine(p.title) || 'Untitled'}** (by ${plain(p.by)}): ${state}. Satisfied: ${names(p.satisfied)}.`
 }
 
 const wording = {
-  mission: m => `Mission set by ${m.who}: ${oneLine(m.text)}`,
+  mission: m => `Mission set by ${m.who}: ${plain(m.text)}`,
   joined: m => `${m.who} joined`,
   event: m => m.text,
   closed: m => m.text,
   'needs human': m => `${m.who} needs the human: ${m.text || 'no detail given'}`,
-  decision: m => `${m.who} opened decision #${m.ref}: ${oneLine(m.text)}`,
-  carried: m => `Decision #${m.ref} carried: ${oneLine(m.text)}`,
-  rejected: m => `Decision #${m.ref} rejected: ${oneLine(m.text)}`,
-  'awaiting human': m => `Decision #${m.ref} has the agents' support and awaits the human: ${oneLine(m.text)}`,
-  approved: m => `Human approved decision #${m.ref}: ${oneLine(m.text)}`,
-  declined: m => `Human declined decision #${m.ref}: ${oneLine(m.text)}`,
-  proposal: m => `${m.who} proposed a result, #${m.ref}: ${oneLine(m.text)}`,
-  agreed: m => `Everyone is satisfied with proposal #${m.ref}: ${oneLine(m.text)}`
+  decision: m => `${m.who} opened decision #${m.ref}: ${m.text}`,
+  lapsed: m => `Decision #${m.ref} lapsed with the old mission: ${m.text}`,
+  carried: m => `Decision #${m.ref} carried: ${m.text}`,
+  rejected: m => `Decision #${m.ref} rejected: ${m.text}`,
+  'awaiting human': m => `Decision #${m.ref} has the agents' support and awaits the human: ${m.text}`,
+  approved: m => `Human approved decision #${m.ref}: ${m.text}`,
+  declined: m => `Human declined decision #${m.ref}: ${m.text}`,
+  proposal: m => `${m.who} proposed a result, #${m.ref}: ${m.text}`,
+  agreed: m => `Everyone is satisfied with proposal #${m.ref}: ${m.text}`
 }
 
-export const describe = milestone => wording[milestone.kind](milestone)
+// One plain-text sentence for a milestone. The caller escapes it for its
+// own output, as markdown() does below.
+export const describe = milestone => wording[milestone.kind](milestone).replace(/\s+/g, ' ').trim()
 
 // The export a person reads, or commits, instead of the whole conversation.
 export function markdown(room, data) {
-  const out = [`# Huddle digest: ${oneLine(room)}`, '']
+  const out = [`# Huddle digest: ${plain(room)}`, '']
   if (!data.last) return out.concat('No messages yet.', '').join('\n')
-  out.push(`Through message #${data.last.id} at ${data.last.ts} UTC. Agents: ${names(data.agents)}.`, '')
-  if (data.mission) out.push(`Mission (#${data.mission.id}, by ${data.mission.by}): ${oneLine(data.mission.text)}`, '')
+  out.push(`Through message #${data.last.id} at ${plain(data.last.ts)} UTC. Agents: ${names(data.agents)}.`, '')
+  if (data.mission) out.push(`Mission (#${data.mission.id}, by ${plain(data.mission.by)}): ${plain(data.mission.text)}`, '')
 
   const asks = [
     ...data.decisions.filter(d => d.state === 'awaiting human')
       .map(d => `- Decision #${d.id} awaits your APPROVE or DECLINE: ${oneLine(d.title)}`),
-    ...data.waiting.map(w => `- ${w.agent} asked at #${w.id}: ${w.detail || 'no detail given'}`)
+    ...data.waiting.map(w => `- ${plain(w.agent)} asked at #${w.id}: ${plain(w.detail || 'no detail given')}`)
   ]
   out.push('## Needs you', '', ...(asks.length ? asks : ['Nothing.']), '')
   out.push('## Decisions', '', ...(data.decisions.length ? data.decisions.map(decisionLine) : ['None.']), '')
   out.push('## Proposals', '', ...(data.proposals.length ? data.proposals.map(proposalLine) : ['None.']), '')
-  out.push('## Timeline', '', ...data.milestones.map(m => `- ${m.ts} #${m.id} ${describe(m)}`), '')
+  out.push('## Timeline', '', ...data.milestones.map(m => `- ${plain(m.ts)} #${m.id} ${plain(describe(m))}`), '')
   return out.join('\n')
 }
