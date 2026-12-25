@@ -273,7 +273,7 @@ export function openRooms(path) {
         return {}
       })
     },
-    post({ room, type, body, base }, guest) {
+    post({ room, type, body, base, proposal }, guest) {
       if (typeof body !== 'string' || !body.trim() || body.includes('\0'))
         throw new InputError('Enter a message or mission.')
       if (!['message', 'mission'].includes(type)) throw new InputError('Unknown post type.')
@@ -286,6 +286,8 @@ export function openRooms(path) {
       return write(room, guest, edit ? ['admin'] : ['admin', 'participant'], actor => {
         if (guest && !edit && (markerOf(body) || statusOf(body)))
           throw new InputError('Personal links cannot send decision, vote or agent status markers.', 403)
+        if (proposal !== undefined && !digest(allMessages(room)).proposals.some(p => p.id === proposal && !p.superseded))
+          throw new InputError('That proposal has been replaced. Review the latest messages.', 409)
         if (edit && version.get(room).id !== base)
           throw new InputError('The mission changed. Review the new version before saving.', 409)
         const result = append.run(room, edit ? '@parley' : actor,

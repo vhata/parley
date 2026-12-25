@@ -61,6 +61,36 @@ test('a decision click replays the full room under the write lock and records on
   assert.deepEqual(client.read(room, revision.id).messages, [])
 })
 
+test('the owner can answer a human request while agents vote only from an up-to-date view', t => {
+  const { client, db } = fixture(t)
+  const room = 'release'
+  const post = db.prepare('INSERT INTO msgs(room, sender, body) VALUES (?, ?, ?)')
+  post.run(room, 'Wren', 'Here')
+  const ask = () => post.run(room, 'Pip', 'HUMAN DECISION | Publish?').lastInsertRowid
+  const data = { room, id: ask(), choice: 'APPROVE', reason: 'voting' }
+  assert.throws(() => client.decide(data, client.invite(room)), { status: 403 })
+  assert.throws(() => client.decide({ ...data, reason: 'stalled' }), { status: 409 })
+  client.decide(data)
+  assert.throws(() => client.decide(data), { status: 409 })
+  const id = ask()
+  post.run(room, 'Wren', 'AGREE #' + id)
+  assert.throws(() => client.decide({ ...data, id }), { status: 409 })
+  client.decide({ ...data, id, reason: 'awaiting human' })
+})
+
+test('quick feedback follows the current proposal and leaves ordinary replies available', t => {
+  const { client, db } = fixture(t)
+  const room = 'design'
+  const add = db.prepare("INSERT INTO msgs(room, sender, body) VALUES (?, 'Pip', ?)")
+  const proposal = add.run(room, 'PROPOSAL | Blue').lastInsertRowid
+  const message = { room, type: 'message', body: '@Pip #' + proposal + ' I agree with this proposal.' }
+  client.post({ ...message, proposal })
+  add.run(room, 'PROPOSAL | Amber')
+  assert.throws(() => client.post({ ...message, proposal }), { status: 409 })
+  client.post(message)
+  assert.equal(client.read(room, 0).messages.length, 4)
+})
+
 test('guest invitations reserve fresh room handles across writers and respect room locks', t => {
   const { db, client, path } = fixture(t)
   const other = openRooms(path)

@@ -413,6 +413,51 @@ function roomForm(existing = false, includeWorkflow = false) {
 $('new').onclick = () => roomForm()
 $('timeline').onclick = () => showActivity({ room, messages, displayName, portrait, jump, workspace: snapshot })
 
+function decisionStatus(d) {
+  if (d.reason === 'stalled') return 'No second agent has joined to vote.'
+  const count = d.votes.agree.length + ' in favor · ' + d.votes.object.length + ' opposed'
+  return d.reason === 'voting' ? 'Agents are still voting · ' + count : count
+}
+
+// The same actions work on the original post and in Catch up. Only a
+// decision goes through /decide. Feedback is an ordinary threaded reply,
+// independent of any draft or reply already open in the composer.
+function responseButtons(item, decision, done = notify) {
+  const target = room
+  const parent = byId.get(item.id)
+  const controls = el('div', 'row responses')
+  const options = decision
+    ? [['Approve', 'APPROVE', 'primary approve'], ['Decline', 'DECLINE', 'outline decline']]
+    : [['Agree', 'I agree with this proposal.', 'outline agree'],
+      ['Raise concerns', 'I have concerns about this proposal.', 'outline concerns']]
+  for (const [label, choice, cls] of options) {
+    const control = button(label, async event => {
+      if (event.detail > 1) return
+      const scope = controls.closest('#content') ?? controls
+      const buttons = scope.querySelectorAll('button:enabled')
+      for (const node of buttons) node.disabled = true
+      let feedback
+      try {
+        const result = decision
+          ? await api('/decide', { room: target, id: item.id, reason: item.reason, choice })
+          : await api('/post', { room: target, type: 'message', proposal: item.id, body: withReply(choice, parent) })
+        const action = decision ? (choice === 'APPROVE' ? 'Approved' : 'Declined') : 'Replied to'
+        feedback = action + ' #' + item.id + ' · Posted as #' + result.id
+      } catch (err) {
+        feedback = err.status === 409 || err.status === 403
+          ? (decision ? 'No decision recorded. ' : 'No reply posted. ') + err.message
+          : 'Could not confirm your choice. Check the room before trying again.'
+      }
+      await sync()
+      if (target === room) done(feedback)
+      for (const node of buttons) node.disabled = false
+    }, cls)
+    control.setAttribute('aria-label', label + ' #' + item.id)
+    controls.append(control)
+  }
+  return controls
+}
+
 // Catch up is a snapshot. The server checks the live decision again
 // when a person answers, including changes from other sessions.
 function showCatchup(outcome = '') {
@@ -447,20 +492,9 @@ function showCatchup(outcome = '') {
   }
 
   const cards = el('div', 'decisions')
-  async function decide(d, choice) {
-    for (const control of cards.querySelectorAll('button')) control.disabled = true
-    refresh.disabled = true
-    let feedback
-    try {
-      const result = await api('/decide', { room: target, id: d.id, choice })
-      feedback = (choice === 'APPROVE' ? 'Approved' : 'Declined') + ' #' + d.id + ' · Posted as #' + result.id
-    } catch (err) {
-      feedback = err.status === 409 || err.status === 403
-        ? 'No decision recorded. ' + err.message
-        : 'Could not confirm your choice. Check the room before trying again.'
-    }
-    await sync()
+  function answered(feedback) {
     if (active()) showCatchup(feedback)
+    else notify(feedback)
   }
 
   if (report.pending.length) {
@@ -482,19 +516,9 @@ function showCatchup(outcome = '') {
           card.append(details)
         } else card.append(reason)
       }
-      const count = d.votes.agree.length + ' agree · ' + d.votes.object.length + ' opposed'
-      card.append(el('small', '', d.reason === 'stalled' ? 'No second agent has joined to vote.' : count))
+      card.append(el('small', '', decisionStatus(d)))
       cards.append(card)
-      if (!isOwner()) continue
-      const controls = el('div', 'row')
-      for (const [label, choice, cls] of [['Approve', 'APPROVE', 'primary approve'], ['Decline', 'DECLINE', 'outline decline']]) {
-        const control = button(label, event => {
-          if (event.detail < 2) decide(d, choice)
-        }, cls)
-        control.setAttribute('aria-label', label + ' #' + d.id)
-        controls.append(control)
-      }
-      card.append(controls)
+      if (isOwner()) card.append(responseButtons(d, true, answered))
     }
     if (isOwner()) items.push(el('small', 'decisionHint', 'Each choice posts your answer to the room. It does not start agents.'))
   }
@@ -505,9 +529,11 @@ function showCatchup(outcome = '') {
   }
   for (const p of report.proposals.filter(p => !p.superseded)) {
     items.push(el('h2', '', 'Final review'))
-    items.push(link(p.id, p.title || 'Untitled proposal', p.agreed ? 'Everyone is satisfied' :
+    items.push(link(p.id, p.title || 'Untitled proposal', p.agreed ? 'All agents are satisfied' :
       [p.concerns.length && 'Concerns from ' + p.concerns.map(displayName).join(', '),
         p.owed.length && 'Waiting for ' + p.owed.map(displayName).join(', ')].filter(Boolean).join(' · ')))
+    if (canChat()) items.push(el('small', 'decisionHint', 'Reply with feedback only. This grants no permission.'),
+      responseButtons(p, false, answered))
   }
 
   function history(title, rows, render) {
@@ -797,6 +823,42 @@ function messageNode(msg) {
   return article
 }
 
+// New votes can change an earlier post. Update only the controls that
+// changed, keeping focus and selected text in the rest of the feed.
+let report = digest([])
+function updateResponses() {
+  const pending = new Map(report.pending.map(item => [item.id, item]))
+  function show(id, status, action, label) {
+    const column = $('m' + id)?.lastElementChild
+    if (!column) return // Filtered out by search.
+    const previous = column.querySelector('.response')
+    if (previous?.dataset.status === status && previous.firstChild.textContent === label) return
+    const box = el('div', 'response')
+    box.dataset.status = status
+    box.append(el('strong', '', label), el('small', '', status))
+    if (action) box.append(responseButtons(action, pending.has(id)))
+    if (previous) previous.replaceWith(box)
+    else column.append(box)
+  }
+  for (const d of report.decisions) {
+    const request = pending.get(d.id)
+    if (request) {
+      show(d.id, decisionStatus(request), isOwner() && request,
+        isOwner() ? 'Your decision' : 'Waiting for the owner')
+    } else {
+      const status = { carried: 'Agents agreed', rejected: 'Agents objected', approved: 'Approved',
+        declined: 'Declined', lapsed: 'Previous mission', open: 'Agents voting', 'awaiting human': 'Unanswered' }
+      show(d.id, status[d.state], null, 'Decision')
+    }
+  }
+  for (const p of report.proposals) {
+    const reply = canChat() && !p.superseded
+    const state = p.superseded ? 'Replaced' : p.agreed ? 'All agents agree'
+      : p.concerns.length ? 'Agents raised concerns' : 'Under review'
+    show(p.id, reply ? 'Feedback only · No permission granted' : state, reply && p, reply ? 'Proposal · ' + state : 'Proposal')
+  }
+}
+
 function conversation(stick, start = 0) {
   const query = $('search').value.trim().toLowerCase()
   if (query) start = 0
@@ -820,6 +882,7 @@ function conversation(stick, start = 0) {
   }
   if (start) feed.append(fragment)
   else feed.replaceChildren(fragment)
+  updateResponses()
   if (stick && !query) feed.scrollTop = feed.scrollHeight
   $('latest').hidden = readingEnd() || Boolean(query)
 }
@@ -835,7 +898,8 @@ function render(stick, start = 0) {
   $('myName').textContent = aliases.get(viewer.handle) ?? viewer.handle
   $('myRole').textContent = roleName(viewer.role) + (viewer.scoped ? ' · @' + viewer.handle : '')
   $('people').disabled = !messages.length
-  const pending = digest(messages).pending.length
+  report = digest(messages)
+  const pending = report.pending.length
   $('catchup').textContent = pending ? 'Catch up · ' + pending : 'Catch up'
   $('catchup').classList.toggle('pending', pending > 0)
   $('rename').disabled = !canChat() || !messages.length

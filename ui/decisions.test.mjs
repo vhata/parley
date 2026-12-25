@@ -411,6 +411,18 @@ test('profile events name the owner wherever the room has invited people', () =>
     ['Owner set the display name to Jo', 'Owner chose the owl icon'])
 })
 
+test('an explicit owner request stays visible while earlier agents are absent', () => {
+  const rows = [hello('Old'), ['@parley', 'ROOM CLOSED'], ['@parley', 'ROOM REOPENED'],
+    ['Pip', 'STATUS: REVIEWING | Final checks\nHUMAN DECISION | Publish?'], ['Pip', 'DECISION | Change color?']]
+  const report = digest(log(...rows))
+  assert.deepEqual(report.pending.map(d => [d.id, d.reason]), [[4, 'voting']])
+  assert.match(markdown('r', report), /Decision #4.*still voting.*Publish/)
+  assert.equal(report.decisions[0].state, 'open')
+  assert.deepEqual(digest(log(...rows, ['human', 'APPROVE #4'])).pending, [])
+  assert.deepEqual(digest(log(...rows, ['Old', 'OBJECT #4'])).pending, [])
+  assert.deepEqual(digest(log(...rows, ['@parley', 'ROOM CLOSED'])).pending, [])
+})
+
 test('pending lists exactly the decisions one click can settle', () => {
   const rows = [hello('Pip'), hello('Wren'),
     ['Pip', 'HUMAN DECISION | Buy credits'], ['Wren', 'AGREE #3'], // awaiting human

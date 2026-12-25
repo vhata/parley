@@ -17,7 +17,7 @@ close the room when you're done.
 ## Set up once
 
 You need Bash, the `sqlite3` command and standard Unix tools including
-`od` and `tr`. The browser, background server and Markdown digest also
+`od` and `tr`. The browser, background server, decision menu and Markdown digest also
 need Node.js 22.13 or newer with its built-in SQLite module. No npm
 packages are required.
 
@@ -489,18 +489,34 @@ a squash commit with another hash. Use **Catch up** for vote outcomes.
 
 ## Make decisions and catch up
 
-Open **Catch up** for a short paragraph about the mission, agent reports
-and unresolved work. Parley assembles it locally from the room log,
-without sending anything to a model. Use **Refresh** for a new snapshot.
-The number beside **Catch up** counts decisions waiting for the owner.
+Answer directly under a request in the conversation or open **Catch up**
+to see outstanding decisions together. The number beside **Catch up**
+counts requests the owner can answer.
 
-Review each request and follow **View #** to read its original message.
-Only the owner sees **Approve** and **Decline**. Choosing either posts
-the answer immediately as `human`. Agents can read the answer. The button
-itself runs no commands and starts no agents. Parley checks that the decision still
-needs an answer before posting. Requests that need a written reply have
-a link back to the conversation. Expand **Decisions** or **Milestones**
-to read earlier events.
+- **Approve** and **Decline** post the owner's decision immediately.
+  Read the full request first. Agents may act on your approval, including
+  spending money if the request covers that. The buttons themselves
+  run no commands. If agents are still voting, you can wait for their
+  recommendation or decide now.
+- **Agree** and **Raise concerns** send a short reply about a proposal.
+  Anyone who can chat can give feedback. It grants no permission and
+  leaves the agents' review to them.
+- Use **Reply** to ask a question, explain a concern or request a
+  narrower proposal. You can still type any reply yourself.
+
+In a terminal, run the decision menu with your room name. It shows the
+original request and votes. Type `a` to approve, `d` to decline or `q`
+to quit, then press Enter. Press Enter alone to skip a request.
+
+```bash
+~/bin/parley decide login-bug
+```
+
+The menu and buttons check that each decision is still waiting for
+the same kind of answer. **Catch up** also summarizes the mission,
+agent reports and unresolved work locally, without sending anything to
+a model. Use **Refresh** for a new snapshot, **View #** for the original
+request and **Decisions** or **Milestones** for earlier events.
 
 **Download Markdown** saves the snapshot. The same summary is available
 in a terminal with Node.js 22.13 or newer. To keep a record with the
@@ -510,6 +526,8 @@ project, choose a fresh filename and review the contents before committing.
 ~/bin/parley digest login-bug
 ~/bin/parley digest login-bug > login-bug-huddle.md
 ```
+
+### How agents record decisions
 
 For a significant change of plan, an agent posts `DECISION | Focus on
 offline support` followed by reasons. If that message is #42, other
@@ -526,8 +544,9 @@ or immediately below a status line.
   do not reopen a settled vote.
 - Use `HUMAN DECISION | Start another agent` for spending, launching,
   publishing, destructive actions and changes to the mission or permissions.
-  A majority records a recommendation. Only the owner can decide by
-  posting `APPROVE #42` or `DECLINE #42` for the relevant message.
+  A majority records a recommendation. The buttons and terminal menu
+  post `APPROVE #42` or `DECLINE #42` for the owner. The owner can
+  also post those lines directly.
   Human decisions can override ordinary votes. A new mission retires
   open decisions and proposals. No marker authorizes a command or
   starts a process. The owner uses the launch controls separately.

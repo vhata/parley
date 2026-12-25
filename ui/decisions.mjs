@@ -188,10 +188,13 @@ export function digest(messages) {
   // What the owner can settle with one click. A closed room takes no posts,
   // so nothing in it is actionable. The server checks a click against this
   // same list, so the buttons and the endpoint cannot disagree.
-  const pending = state !== 'open' ? [] : decisions.filter(d => d.state === 'awaiting human' || d.stalled)
+  // An explicit owner request can be answered before the recommendation
+  // is complete, even if an agent from a previous session never returns.
+  const pending = state !== 'open' ? [] : decisions.filter(d =>
+    d.state === 'awaiting human' || d.stalled || (d.gated && d.state === 'open'))
     .map(d => ({
       id: d.id, kind: 'decision', title: d.title, author: d.by,
-      reason: d.stalled ? 'stalled' : 'awaiting human',
+      reason: d.stalled ? 'stalled' : d.state === 'open' ? 'voting' : 'awaiting human',
       votes: { agree: [...d.agree], object: [...d.object] }
     }))
   // Requests that need words instead of a click: each agent's standing
@@ -270,7 +273,7 @@ function summarize(data, reports, current, shared) {
   const left = data.state === 'open' ? [] : data.decisions.filter(d => ['open', 'awaiting human'].includes(d.state))
   if (left.length === 1) out.push(`Decision #${left[0].id}, “${clip(left[0].title, 80) || 'Untitled'}”, was left unsettled when the room closed.`)
   else if (left.length) out.push(`${left.length} decisions were left unsettled when the room closed.`)
-  else if (decision && !(current?.id > decision.id) && !data.pending.some(item => item.id === decision.id)) {
+  else if (decision && !(current?.id > decision.id) && !data.pending.some(item => item.id === decision.id && item.reason !== 'voting')) {
     const fate = { open: 'is being voted on', carried: 'carried', rejected: 'was rejected', approved: 'was approved',
       declined: 'was declined', lapsed: 'lapsed with the old mission' }
     out.push(`Decision #${decision.id}, “${clip(decision.title, 80) || 'Untitled'}”, ${fate[decision.state]}.`)
@@ -353,6 +356,8 @@ export function markdown(room, data) {
     // The same list the buttons use, so a closed room asks for no answer.
     ...data.pending.filter(d => d.reason === 'awaiting human')
       .map(d => `- Decision #${d.id} awaits ${shared ? "the owner's" : 'your'} APPROVE or DECLINE: ${oneLine(d.title)}`),
+    ...data.pending.filter(d => d.reason === 'voting')
+      .map(d => `- Decision #${d.id} can be answered while agents are still voting: ${oneLine(d.title)}`),
     ...data.pending.filter(d => d.reason === 'stalled')
       .map(d => `- Decision #${d.id} has no second agent to vote on it. ${shared ? 'The owner' : 'You'} can settle it with APPROVE #${d.id} or DECLINE #${d.id}: ${oneLine(d.title)}`),
     ...data.waiting.map(w => `- ${plain(w.agent)} asked at #${w.id}: ${plain(w.detail || 'no detail given')}`)

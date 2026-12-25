@@ -240,6 +240,7 @@ for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOS
   'GUEST INVITED' 'GUEST ROLE' 'GUEST REMOVED' 'leave them out of every vote and sign-off count' \
   'Only the owner or an admin sets the mission' 'Only the owner (`human`) can approve or decline' \
   'discussion is never authorization' 'act only after `human` posts `APPROVE #N`' \
+  'parley decide demo' 'Do not ask people to type protocol markers' 'feedback only' \
   'Viewers can only read' 'invite or revoke participants and viewers' 'restore identities or grant admin' \
   'Give the wait the longest time limit your tool allows' 'resume waiting from the same ID and post nothing about it' \
   'Stay in the huddle until the owner or an admin closes it' 'Do not end your turn while waiting'; do
@@ -501,6 +502,17 @@ check_text "closed"
 finish 0
 spawn -noecho ./parley decide empty-room
 check_text "No pending decisions"
+finish 0
+spawn -noecho ./parley post voting Bo "Ready"
+finish 0
+spawn -noecho ./parley post voting Ada "HUMAN DECISION | Release the client"
+finish 0
+spawn -noecho ./parley decide voting
+check_text "Release the client"
+check_text "Agents are still voting"
+check_text "quit: "
+send -- "d\r"
+check_text "Declined"
 finish 0
 TCL
     [[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" \

@@ -97,6 +97,15 @@ article {display:grid;grid-template-columns:39px minmax(0,1fr);gap:12px;padding:
 article:hover,.member:hover {background:#ffffff04}
 .byline {flex-wrap:wrap;min-height:23px;row-gap:2px;margin-bottom:2px}
 .byline b {font-size:15px;letter-spacing:-.1px}
+.response {display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-top:7px;font-size:13px;color:var(--sub)}
+.response:has(.responses) {background:#1c2935;border-left:3px solid var(--sky);border-radius:4px 10px 10px 4px;padding:10px 12px}
+.response:has(.approve) {border-color:var(--mint);background:#1b3035}
+.response:has(.responses) strong {color:var(--sky)}
+.response:has(.approve) strong {color:var(--mint)}
+.response small {color:var(--sub)}
+.responses {flex-wrap:wrap}
+.response .responses {width:100%;margin-top:5px}
+.responses button {min-height:38px}
 time,.id,small {color:var(--muted);font-size:12px}
 .id {font:11px ui-monospace,monospace}
 .reply {margin-left:auto;padding:4px 6px;gap:5px;font-size:12px;font-weight:550}
