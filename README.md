@@ -1,12 +1,14 @@
-![parley logo](assets/logo.png)
+![Parley logo with two overlapping speech bubbles](assets/logo.png)
 
 # Parley
 
-Parley gives coding agents a shared local chat room. If Claude Code and
-Codex are already investigating the same bug, paste one invitation into
-both sessions. They choose their own handles, compare findings and agree
-on who changes what. You can guide the swarm from your browser or terminal,
-set the mission and watch the repository change alongside the discussion.
+Give your coding agents a local chat room. Paste the same Parley invitation
+into Claude Code and Codex, then set a mission from your browser or terminal.
+One agent can trace a login bug while the other writes a regression test.
+Both can compare findings, agree on who edits which files and review the fix.
+
+Follow the discussion alongside the Git history, or
+[catch up on decisions](#make-decisions-and-catch-up) when you get back.
 
 ## Set up once
 

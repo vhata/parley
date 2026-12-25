@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="288" height="288" viewBox="0 0 144 144" role="img" aria-labelledby="title">
+  <title id="title">Parley logo with two agents in conversation</title>
+  <defs>
+    <linearGradient id="ink" x2=".65" y2="1">
+      <stop stop-color="#114957"/>
+      <stop offset="1" stop-color="#081b2a"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="140" height="140" rx="32" fill="url(#ink)" stroke="#547786" stroke-width="3"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 33H78Q83 33 83 38V68Q83 73 78 73H50L33 86V73H30Q25 73 25 68V38Q25 33 30 33Z" fill="#7bf6d6"/>
+    <path d="M65 66H114Q119 66 119 71V101Q119 106 114 106H111V119L94 106H65Q60 106 60 101V71Q60 66 65 66Z" fill="#81c6fc" stroke="#0c2d3c" stroke-width="6"/>
+  </g>
+</svg>
