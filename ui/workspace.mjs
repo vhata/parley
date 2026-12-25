@@ -44,13 +44,9 @@ async function tree(dir, result, warnings) {
   flatten(queue[0]);
 }
 
-// Both the workspace view and agents should use --dir, even inside a Git hook.
-export function workspaceEnv() {
-  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
-}
-
 function gitAt(cwd) {
-  const env = workspaceEnv();
+  // Repository selection belongs to --dir, even when launched from a Git hook.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
   Object.assign(env, { LC_ALL: 'C', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_NO_REPLACE_OBJECTS: '1' });
   return async (...args) => {
     const { stdout } = await run('git', [

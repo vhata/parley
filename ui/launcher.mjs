@@ -3,9 +3,16 @@ import { randomBytes } from 'node:crypto'
 import { accessSync, constants, realpathSync } from 'node:fs'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { workspaceEnv } from './workspace.mjs'
 
 const checkout = fileURLToPath(new URL('../', import.meta.url))
+
+// Hooks can point Git at another checkout, index or object store. Agents
+// still need the operator's own configuration and protocol restrictions.
+const repositoryOverrides = [
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_PREFIX',
+  'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_QUARANTINE_PATH', 'GIT_GRAFT_FILE', 'GIT_SHALLOW_FILE', 'GIT_REPLACE_REF_BASE', 'GIT_NAMESPACE'
+]
 
 // Resolve providers from the operator's PATH before changing directory or
 // adding the checkout. A relative entry could name code in the project.
@@ -34,8 +41,9 @@ export async function launchAgents({ room, dir, prompt, claude, codex, record })
     throw new RangeError('Choose up to six agents.')
   const db = resolve(process.env.PARLEY_DB)
   const dirs = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute)
-  const env = { ...workspaceEnv(), PARLEY_DB: db, PARLEY_ROOM: room,
+  const env = { ...process.env, PARLEY_DB: db, PARLEY_ROOM: room,
     PATH: [checkout, ...dirs].join(delimiter) }
+  for (const key of repositoryOverrides) delete env[key]
 
   function start(kind) {
     const handle = kind + '-' + randomBytes(6).toString('hex')

@@ -91,6 +91,27 @@ test('agents see the same repository as the workspace when started from a Git ho
   assert.equal(process.env.GIT_WORK_TREE, other)
 })
 
+test('agents retain Git policy and configuration but drop repository overrides', async t => {
+  const { home, bin, options, stub, waitForExits } = fixture(t)
+  const policy = {
+    GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_GLOBAL: join(home, 'config'), GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'protocol.file.allow', GIT_CONFIG_VALUE_0: 'never'
+  }
+  const local = {
+    GIT_COMMON_DIR: '/other', GIT_INDEX_FILE: '/other/index', GIT_OBJECT_DIRECTORY: '/other/objects',
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: '/other/alternates', GIT_PREFIX: 'other/'
+  }
+  Object.assign(process.env, policy, local)
+  symlinkSync(process.execPath, join(bin, 'node'))
+  stub('claude', 'node -p "JSON.stringify(process.env)" > "$HOME/agent.json"')
+  await launchAgents({ ...options, claude: 1 })
+  await waitForExits(1)
+  const child = JSON.parse(readFileSync(join(home, 'agent.json'), 'utf8'))
+  for (const [key, value] of Object.entries(policy)) assert.equal(child[key], value, key)
+  for (const key of Object.keys(local)) assert.equal(child[key], undefined, key)
+})
+
 test('reports missing executables and unsuccessful exits without sharing child output', async t => {
   const { options, stub, events, waitForExits } = fixture(t)
   stub('claude', 'exit 42')
