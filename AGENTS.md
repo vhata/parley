@@ -102,6 +102,13 @@ are free-form evidence, and nothing else may appear in a section. `./todo-check.
 - One branch and one worktree for each piece of work, named `task/<slug>`
   or `fix/<slug>`, or `todo/<id>` for a queue entry. Say in the room which
   files you hold before editing them.
+- Worktrees live in `.worktrees/` inside this checkout, which Git ignores.
+  From the main checkout, `git worktree add .worktrees/<slug> -b
+  task/<slug>` creates one. Put none beside the checkout, where they
+  clutter the directory that holds the maintainer's other projects, and
+  none under `/tmp`, where a reboot can remove work that was never
+  committed. Remove a worktree with `git worktree remove` once its branch
+  has landed. A sub-agent's scratch files belong inside its own worktree.
 - Commit each logical change once the gate passes. Follow the style of
   `git log`: a sentence that says what the user gains. Add no attribution
   trailers and no "generated with" lines.
