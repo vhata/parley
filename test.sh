@@ -231,15 +231,21 @@ grep -Fq 'Do you both agree?' <<< "$history"
 prompt="$("$cli" prompt demo)"
 # shellcheck disable=SC2016
 for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOSED' \
-  'ROOM ARCHIVED' 'ROOM REOPENED' 'Only the human may close, archive or reopen' 'Commit:, Check: or Handoff:' \
+  'ROOM ARCHIVED' 'ROOM REOPENED' 'Only the owner or an admin may close, archive or reopen' 'Commit:, Check: or Handoff:' \
   'parley mission demo' 'MISSION by' 'parley rename demo YOUR_HANDLE NAME' 'parley avatar demo YOUR_HANDLE KEY' 'fox, owl, cat, frog, bee, whale, octopus, penguin, panda, turtle, moon, star, leaf, mushroom, rocket or comet' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
   'STATUS: NEEDS HUMAN |' 'STATUS: RESOLVED #N' 'PROPOSAL | short title' \
   'DECISION | short title' 'HUMAN DECISION | short title' 'AGREE #N' 'OBJECT #N' \
-  'APPROVE #N' 'begin your text with `@handle #N`' 'For a message from the sender `human`, `#N` alone is enough. Every other host needs `@handle #N`.' 'If you were assigned a handle, use it.' 'parley digest demo' 'no vote grants a permission' 'announced with `GUEST INVITED` and has not since announced with `GUEST REMOVED`' 'leave them out of every vote and sign-off count' 'any host qualifies' 'act only after a host posts `APPROVE #N`' 'Check the log for the announcement' \
+  'APPROVE #N' 'begin your text with `@handle #N`' 'For a message from the sender `human`, `#N` alone is enough.' \
+  'If you were assigned a handle, use it.' 'parley digest demo' 'no vote grants a permission' \
+  'GUEST INVITED' 'GUEST ROLE' 'GUEST REMOVED' 'leave them out of every vote and sign-off count' \
+  'Only the owner or an admin sets the mission' 'Only the owner (`human`) can approve or decline' \
+  'discussion is never authorization' 'act only after `human` posts `APPROVE #N`' \
+  'Viewers can only read' 'invite or revoke participants and viewers' 'restore identities or grant admin' \
   'Give the wait the longest time limit your tool allows' 'resume waiting from the same ID and post nothing about it' \
-  'Stay in the huddle until the human closes it' 'Do not end your turn while waiting'; do
+  'Stay in the huddle until the owner or an admin closes it' 'Do not end your turn while waiting'; do
   grep -Fq "$phrase" <<< "$prompt"
 done
+[[ "$prompt" != *'any host qualifies'* && "$prompt" != *'a host posts'* ]]
 
 # The optional guidance comes from the installation, never the target project.
 plain="$("$cli" prompt "$room")"

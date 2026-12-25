@@ -146,7 +146,7 @@ test('older posts that name a full commit, or one after at, from or to, report i
   assert.equal(values(many).length, 12)
 })
 
-test('an approval from anyone with current access is an approval, and from nobody else', () => {
+test('the timeline distinguishes an owner approval from other people discussing a decision', () => {
   const entries = timeline([
     post(1, 'Pip', 'HUMAN DECISION | Launch more agents?'),
     post(2, 'Guest1', 'APPROVE #1'),
@@ -157,11 +157,16 @@ test('an approval from anyone with current access is an approval, and from nobod
     post(7, 'Guest1', 'DECLINE #1'),
     post(8, '@parley', 'GUEST INVITED Guest1'),
     post(9, 'Guest1', 'DECLINE #1'),
-    post(10, 'human', 'APPROVE #1')
+    post(10, '@parley', 'GUEST ROLE admin Guest1'),
+    post(11, 'Guest1', 'APPROVE #1'),
+    post(12, 'human', 'APPROVE #1')
   ])
-  assert.deepEqual(entries.map(e => e.kind), ['decision', 'message', 'event', 'approval', 'message', 'event',
-    'message', 'event', 'approval', 'approval'])
-  assert.deepEqual([entries[3].title, entries[3].ref, entries[8].title], ['APPROVE #1', 1, 'DECLINE #1'])
+  assert.deepEqual(entries.map(e => e.kind), ['decision', 'message', 'event', 'message', 'message', 'event',
+    'message', 'event', 'message', 'event', 'message', 'approval'])
+  assert.equal(entries[9].title, 'Guest1 is now an admin')
+  assert.deepEqual([entries[3].role, entries[10].role, entries[11].role], ['participant', 'admin', 'owner'])
+  assert.equal(entries[10].ref, undefined)
+  assert.deepEqual([entries[11].title, entries[11].ref], ['APPROVE #1', 1])
 })
 
 test('an invited person is no agent: their votes, verdicts, proposals and statuses are messages', () => {
@@ -180,15 +185,15 @@ test('an invited person is no agent: their votes, verdicts, proposals and status
   // Before the invitation the same handle is an ordinary sender.
   assert.deepEqual(entries.map(e => e.kind), ['decision', 'proposal', 'vote', 'event', 'message', 'message',
     'message', 'message', 'message', 'message'])
-  assert.equal(entries[3].title, 'Guest1 was invited as a host')
+  assert.equal(entries[3].title, 'Guest1 was invited')
   assert.equal(entries[5].title, 'STATUS: WORKING | Looks like an agent')
   assert.equal(entries[7].ref, 2)
   assert.deepEqual(entries[7].evidence, [{ label: 'Commit', value: '0123abc' }])
 })
 
-test('timeline profile events name the original host once anyone is invited', () => {
+test('timeline profile events name the owner once anyone is invited', () => {
   const log = [post(1, '@parley', 'RENAME Jo human'), post(2, '@parley', 'AVATAR owl human')]
   assert.deepEqual(timeline(log).map(e => e.title), ['Host set the display name to Jo', 'Host chose the owl icon'])
   assert.deepEqual(timeline([...log, post(3, '@parley', 'GUEST INVITED Guest1')]).map(e => e.title).slice(0, 2),
-    ['Original host set the display name to Jo', 'Original host chose the owl icon'])
+    ['Owner set the display name to Jo', 'Owner chose the owl icon'])
 })

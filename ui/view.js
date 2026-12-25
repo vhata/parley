@@ -111,9 +111,8 @@ export function missionOf({ sender, body, id, ts }) {
   if (match) return { by: match[1], text: match[2], id, ts }
 }
 
-// Pass `true` as `shared` in a room with invited people, where "Host" alone
-// could be any of them. Only `true` counts, as for describe().
-const hostName = shared => shared === true ? 'Original host' : 'Host'
+// Keep the single-person wording. Shared rooms identify the owner explicitly.
+const hostName = shared => shared === true ? 'Owner' : 'Host'
 
 export function renameOf({ sender, body }, shared) {
   const match = sender === '@parley' && /^RENAME (-|[A-Za-z][A-Za-z0-9_-]{0,23}) ([^\r\n]+)$/.exec(body)
@@ -142,41 +141,37 @@ export function avatarOf({ sender, body }, shared) {
   return { handle, key, text: key === '-' ? subject + ' reset the icon' : subject + ' chose the ' + key + ' icon' }
 }
 
-// The interface records each personal link it issues and revokes. Whoever
-// holds a current link has the host's controls in that room.
-// The handle follows the display-name rule, so it holds no spaces.
+// An invitation without a role event defaults to participant. A role
+// change alone can neither invite someone nor restore a revoked link.
 export function guestOf({ sender, body }) {
-  const match = sender === '@parley' && /^GUEST (INVITED|REMOVED) ([A-Za-z][A-Za-z0-9_-]{0,23})$/.exec(body)
-  if (!match || /^(human|parley)$/i.test(match[2])) return
-  const [, event, handle] = match
-  const removed = event === 'REMOVED'
-  return { handle, removed, text: removed ? 'Host access ended for ' + handle : handle + ' was invited as a host' }
+  const match = sender === '@parley' && /^GUEST (INVITED|REMOVED|ROLE (admin|participant|viewer)) ([A-Za-z][A-Za-z0-9_-]{0,23})$/.exec(body)
+  if (!match || /^(human|parley)$/i.test(match[3])) return
+  const [, event, role, handle] = match
+  if (event === 'REMOVED') return { handle, removed: true, text: 'Access ended for ' + handle }
+  if (role) return { handle, role, changed: true, removed: false,
+    text: handle + ' is now ' + (role === 'admin' ? 'an ' : 'a ') + role }
+  return { handle, removed: false, role: 'participant', text: handle + ' was invited' }
 }
 
-// Every handle that belongs to a person, with its role. Anyone else who
-// posts is an agent. A guest whose access ended is still a person, so
-// their earlier posts never turn into an agent's.
-export function people(messages) {
-  const roles = new Map([['human', 'host']])
+// Keep each person's last role even after removal. Their posts never turn
+// into agent votes, and a promotion never changes the role on earlier posts.
+export function roleHistory(messages) {
+  const roles = new Map([['human', 'owner']]), current = new Set(['human']), byId = new Map()
   for (const message of messages) {
     const guest = guestOf(message)
-    if (guest && !guest.removed) roles.set(guest.handle, 'guest')
+    if (!guest) {
+      if (roles.has(message.sender)) byId.set(message.id, roles.get(message.sender))
+    } else if (guest.removed) current.delete(guest.handle)
+    else if (!guest.changed || roles.has(guest.handle)) {
+      if (!guest.changed) current.add(guest.handle)
+      roles.set(guest.handle, guest.role)
+    }
   }
-  return roles
+  return { roles, current, byId }
 }
 
-// Who may act as a host right now: the original host, and each person whose
-// latest invitation has not been followed by a removal.
-export function access(messages) {
-  const current = new Set(['human'])
-  for (const message of messages) {
-    const guest = guestOf(message)
-    if (!guest) continue
-    if (guest.removed) current.delete(guest.handle)
-    else current.add(guest.handle)
-  }
-  return current
-}
+export const people = messages => roleHistory(messages).roles
+export const access = messages => roleHistory(messages).current
 
 export function statusOf(body) {
   const match = /^STATUS: (WORKING|REVIEWING|NEEDS HUMAN|RESOLVED)(?: \| (.*)| (#\d+))?$/.exec(body.split('\n', 1)[0].trim())
@@ -253,7 +248,7 @@ export function swarm(agents, select, invite, displayName, icon) {
   }
   const hub = el('div', 'hub')
   hub.append(icon?.('human') || avatar('human'))
-  hub.title = displayName('human') + ' · host'
+  hub.title = displayName('human') + ' · owner'
   place(hub, 160, 74)
   const slots = [[56, 48], [264, 94], [244, 32], [76, 110], [158, 21], [163, 127]]
   agents.slice(0, slots.length).forEach((agent, i) => {
