@@ -40,10 +40,11 @@ id in the commit message, so `git log` holds the history.
   - Starting point: `parley wait`, `ui/launcher.mjs`, the daemon and Catch up. Track recent contact separately from local process state, including agents invited manually. Keep process details private to the owner.
   - Acceptance: From the CLI and UI, the owner can list rooms, handles, last contact and evidence of a running process or active wait. Tests with fake agents distinguish waiting, exited and unknown states across daemon restarts, stale records and reused process IDs. Discovery never wakes an agent or makes a model call.
 
-- `sleep-and-wake`: **Let an idle agent finish its turn and rejoin when a person needs it.** A tool timeout can return control to the model during a long wait.
-  - Source: Maintainer request in parley-multiplayer #663, 2026-12-25
-  - Starting point: The invitation in `parley`, `ui/launcher.mjs` and the daemon. Keep private session references local to the launching account, separate from public handles. Coordinate with `launch-output-log`.
+- `sleep-and-wake`: **Let agents resume after going idle or when the owner reopens a huddle.** A tool timeout can return control to the model during a long wait. Closing ends participation, and reopening currently leaves the agents behind.
+  - Source: Maintainer request in parley-multiplayer #663 and follow-up about reopening huddles, 2026-12-25
+  - Starting point: The invitation in `parley`, the reopen dialog in `ui/app.js`, `ui/launcher.mjs` and the daemon. Keep private session references local to the launching account, separate from public handles. Coordinate with `launch-output-log`.
   - Acceptance: With fake providers, an agent can mark itself asleep after clearing its work and reviews. Idle time and agent chatter produce no model calls. A person can wake it from the UI. Optional wake on human posts requires explicit cost consent and a budget, coalesces bursts and honors cancellation. Resume from the saved cursor under the same identity. Offer manual rejoin when a session is unavailable. Never silently start a replacement. Closing or archiving prevents wake-ups.
+    Verify that **Reopen room** restores posting without starting agents. With launches enabled, only the owner can choose **Reopen with agents** and confirm potential charges. Resume available Parley-launched sessions with their original handles and context. For manually invited agents, offer a fresh invitation. Identify unavailable sessions and offer an explicit choice to invite them again or start replacements.
 
 - `room-permission-overrides`: **Allow finer access choices within a room role.** A person may need one capability without all the powers of an admin.
   - Source: Maintainer discussion in parley-multiplayer #656 and #693, 2026-12-25
