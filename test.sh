@@ -50,6 +50,52 @@ expect_failure "$cli" post demo @parley 'ROOM CLOSED'
 printf 'piped body\n' | "$cli" post piped
 grep -Fq 'human' <<< "$("$cli" read piped)"
 
+# Display names are room-local events. Posts and votes keep the original sender.
+handle="O'Brien Jr"
+"$cli" post names "$handle" 'Ready'
+"$cli" post names Fern 'RENAME Pip Fern'
+"$cli" post names human 'Hello'
+before="$("$cli" latest names)"
+"$cli" rename names "$handle" Pip
+"$cli" wait names "$before" > "$scratch/rename" &
+await_output "$!" "$scratch/rename" "RENAME Pip $handle"
+"$cli" post names "$handle" "AGREE #$before"
+db="$HOME/.local/share/parley/parley.db"
+[[ "$(sqlite3 -init /dev/null "$db" "SELECT sender, body FROM msgs WHERE room = 'names' AND id > $before ORDER BY id;")" = "@parley|RENAME Pip $handle
+$handle|AGREE #$before" ]]
+expect_failure "$cli" rename names Missing Comet
+expect_failure "$cli" rename missing human Comet
+"$cli" rename piped human Comet
+"$cli" post first-post Finch 'Ready'
+"$cli" rename first-post human Comet
+"$cli" post first-post human 'APPROVE #1'
+expect_failure "$cli" rename first-post Finch COMET
+expect_failure "$cli" post first-post comet 'Wrong handle'
+grep -Fq 'RENAME Comet human' <<< "$("$cli" read first-post)"
+expect_failure "$cli" rename names @parley Comet
+expect_failure "$cli" rename names Fern pIP
+expect_failure "$cli" rename names "$handle" fERN
+for invalid in '' hUMAN Parley @parley 'two words' 2bad 'a.b' 'é' abcdefghijklmnopqrstuvwxy; do
+  expect_failure "$cli" rename names Fern "$invalid"
+done
+expect_failure "$cli" post names PIP 'Wrong handle'
+grep -Fq 'display name' <<< "$("$cli" post names Pip 'Wrong handle' 2>&1 || true)"
+"$cli" post elsewhere-names Pip 'A different room'
+sqlite3 -init /dev/null "$db" "INSERT INTO msgs(room, sender, body) VALUES('names', '@parley', 'AGENTS REQUESTED · Claude 1 · Codex 1 · Moss Orbit');"
+expect_failure "$cli" rename names Fern moss
+expect_failure "$cli" rename names Fern ORBIT
+"$cli" rename names "$handle" Mossy_2
+"$cli" rename names Fern Pip
+"$cli" rename names Fern -
+grep -Fq 'RENAME - Fern' <<< "$("$cli" read names)"
+"$cli" post names Pip 'Released name'
+"$cli" close names
+expect_failure "$cli" rename names Fern Leaf
+"$cli" archive names
+expect_failure "$cli" rename names Fern Leaf
+"$cli" reopen names
+"$cli" rename names Fern Leaf
+
 # Exercise the terminal-only prompts when Expect is available.
 if command -v expect >/dev/null; then
   expect <<'TCL'
@@ -126,7 +172,7 @@ prompt="$("$cli" prompt demo)"
 # shellcheck disable=SC2016
 for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOSED' \
   'ROOM ARCHIVED' 'ROOM REOPENED' 'Only the human may close, archive or reopen' \
-  'parley mission demo' 'MISSION by' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
+  'parley mission demo' 'MISSION by' 'parley rename demo YOUR_HANDLE NAME' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
   'STATUS: NEEDS HUMAN |' 'STATUS: RESOLVED #N' 'PROPOSAL | short title' \
   'DECISION | short title' 'HUMAN DECISION | short title' 'AGREE #N' 'OBJECT #N' \
   'APPROVE #N' 'begin your text with `@handle #N`' 'If you were assigned a handle, use it.' 'parley digest demo' 'no vote grants a permission'; do

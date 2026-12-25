@@ -12,6 +12,7 @@ Usage:
   parley post <room> "message"    # confirm and send as human in a terminal
   parley post <room> <sender> "message"
   parley post <room> <sender> < file
+  parley rename <room> <handle> <name> # change a display name, or use - to clear it
   parley read <room> [since_id]   # prints messages after since_id (default 0)
   parley wait <room> <since_id>   # waits for new messages or room closure
   parley close <room>             # human ends the huddle, leaving history readable
@@ -86,6 +87,11 @@ check_name() {
   fi
 }
 
+valid_display_name() {
+  local LC_ALL=C
+  [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_-]{0,23}$ ]]
+}
+
 if [ "$CMD" != rooms ]; then
   [[ -n "$ROOM" && "$ROOM" != *$'\n'* && "$ROOM" != *$'\r'* ]] || usage
   ROOM_ESC="$(printf '%s' "$ROOM" | LC_ALL=C sed "s/'/''/g")"
@@ -115,9 +121,11 @@ if [ "$CMD" = digest ]; then
 fi
 
 case "$CMD" in
-  post|close|archive|reopen|mission)
+  post|close|archive|reopen|mission|rename)
     STATE="(SELECT body FROM msgs WHERE room = '$ROOM_ESC' AND $ROOM_EVENT ORDER BY id DESC LIMIT 1)"
     allowed="COALESCE($STATE, 'ROOM REOPENED') = 'ROOM REOPENED'"
+    available=1
+    candidate=''
     if [[ "$CMD" = close || "$CMD" = archive || "$CMD" = reopen ]]; then
       [ "$#" -eq 2 ] || usage
       SENDER='@parley'
@@ -126,6 +134,30 @@ case "$CMD" in
         archive) BODY='ROOM ARCHIVED'; allowed="$STATE = 'ROOM CLOSED'" ;;
         reopen) BODY='ROOM REOPENED'; allowed="$STATE IN ('ROOM CLOSED', 'ROOM ARCHIVED')" ;;
       esac
+    elif [ "$CMD" = rename ]; then
+      [ "$#" -eq 4 ] || usage
+      check_name "$3"
+      if [[ "$3" = '@parley' ]]; then
+        echo '@parley is reserved for room events.' >&2
+        exit 1
+      fi
+      if [ "$4" != '-' ] && ! valid_display_name "$4"; then
+        echo 'Start with an ASCII letter and use up to 24 ASCII letters, digits, _ or -. Use - alone to clear the display name.' >&2
+        exit 1
+      fi
+      SENDER='@parley'
+      BODY="RENAME $4 $3"
+      handle="$(printf '%s' "$3" | LC_ALL=C sed "s/'/''/g")"
+      available="EXISTS (SELECT 1 FROM msgs WHERE room = '$ROOM_ESC' AND ('$handle' = 'human' OR sender = '$handle'))"
+      if [ "$4" != '-' ]; then
+        candidate="$4"
+        # Launch requests reserve space-delimited handles before the first post.
+        available="$available AND lower('$4') NOT IN ('human', 'parley')
+          AND NOT EXISTS (SELECT 1 FROM msgs WHERE room = '$ROOM_ESC' AND (
+            (sender = '$4' COLLATE NOCASE AND sender != '$handle') OR
+            (sender = '@parley' AND lower(body) || ' ' GLOB
+              'agents requested · claude [0-9] · codex [0-9] ·* ' || lower('$4') || ' *')))"
+      fi
     elif [ "$CMD" = mission ]; then
       [ "$#" -eq 3 ] || usage
       AUTHOR="$3"
@@ -190,13 +222,40 @@ case "$CMD" in
       exit 1
     fi
     SENDER_ESC="$(printf '%s' "$SENDER" | LC_ALL=C sed "s/'/''/g")"
+    if [ "$CMD" = post ] && valid_display_name "$SENDER"; then
+      handle="$SENDER_ESC"
+      candidate="$SENDER_ESC"
+    fi
+    # SQLite takes bare columns from the row with max(id). Only the latest
+    # RENAME for each handle owns a display name. The handle may contain spaces.
+    if [ -n "$candidate" ]; then
+      available="$available AND NOT EXISTS (
+        SELECT 1 FROM (
+          SELECT max(id), substr(body, 8, instr(substr(body, 8), ' ') - 1) AS name,
+                 substr(body, 8 + instr(substr(body, 8), ' ')) AS handle
+          FROM msgs WHERE room = '$ROOM_ESC' AND sender = '@parley' AND body GLOB 'RENAME * *'
+          GROUP BY handle
+        ) WHERE name = '$candidate' COLLATE NOCASE AND handle != '$handle')"
+    fi
     # The SQLite shell reads a statement by line and drops a carriage return
     # before a line feed, and Linux caps one argument at 128 KiB. Hex on
     # standard input keeps every byte and needs no quoting.
     BODY_HEX="$(printf '%s' "$BODY" | LC_ALL=C od -An -v -tx1 | LC_ALL=C tr -d '[:space:]')"
-    # Check and append in one statement so concurrent writers see each transition.
-    inserted="$(printf '%s\n' "INSERT INTO msgs (room, sender, body) SELECT '$ROOM_ESC', '$SENDER_ESC', CAST(X'$BODY_HEX' AS TEXT) WHERE $allowed; SELECT changes();" | parley_sqlite "$DB")"
-    if [ "$inserted" = 0 ]; then
+    # Check, append and diagnose conflicts under the same write lock.
+    result="$(printf '%s\n' "BEGIN IMMEDIATE;
+      INSERT INTO msgs (room, sender, body) SELECT '$ROOM_ESC', '$SENDER_ESC', CAST(X'$BODY_HEX' AS TEXT)
+        WHERE $allowed AND $available;
+      SELECT CASE WHEN changes() THEN 'ok' WHEN $allowed THEN 'name' ELSE 'room' END;
+      COMMIT;" | parley_sqlite -bail "$DB")"
+    if [ "$result" = name ]; then
+      if [ "$CMD" = post ]; then
+        echo 'That is a display name. Post with your original handle.' >&2
+      else
+        echo 'Use an existing handle in this room and an unused display name.' >&2
+      fi
+      exit 1
+    fi
+    if [ "$result" = room ]; then
       case "$CMD" in
         close) exit 0 ;;
         archive) printf 'Only closed rooms can be archived. Check the status of %q with parley rooms --all.\n' "$ROOM" >&2 ;;
@@ -270,7 +329,7 @@ Join or resume the Parley huddle for this issue. These instructions replace earl
 
 1. Read through the newest message with \`parley read ${ROOM_ARG} 0\`, then read the mission with \`parley mission ${ROOM_ARG}\`. If your shell can't find \`parley\`, use \`~/bin/parley\` instead. Of the ROOM CLOSED, ROOM ARCHIVED and ROOM REOPENED events from @parley, only the newest counts. Stop if it says ROOM CLOSED or ROOM ARCHIVED. The sidebar and room header label these rooms Closed or Archived. Only the human may close, archive or reopen a room.
 2. The mission is the human's statement of what this huddle is for and outranks earlier chat. With no mission set, work from the human's messages. An event from @parley beginning \`MISSION by\` replaces it. When one arrives, reach a safe point, read it again and post how your work changes. Only the human sets the mission. Propose new wording in the room instead of setting it yourself.
-3. If returning, keep your handle and answer outstanding questions first. If you were assigned a handle, use it. Otherwise choose a unique, memorable handle that suits you. Introduce yourself and share what you've tried, changed and learned, including uncertainties. Supply your own handle and message here.
+3. If returning, keep your handle and answer outstanding questions first. If you were assigned a handle, use it. Otherwise choose a unique, memorable handle that suits you. After your first post, you may set a display name with \`parley rename ${ROOM_ARG} YOUR_HANDLE NAME\`. Keep using your original handle for posts, replies and votes. Introduce yourself and share what you've tried, changed and learned, including uncertainties. Supply your own handle and message here.
 
 \`\`\`bash
 parley post ${ROOM_ARG} YOUR_HANDLE <<'EOF'
