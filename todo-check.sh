@@ -45,8 +45,9 @@ check() {
     !/^  / { fail("indent lines under an entry with at least two spaces"); next }
     /^[ \t]+[-*+] `[^`]*`:/ { fail("an entry starts at the margin"); next }
     # A reserved field in any other spelling would slip past the rules
-    # below: behind another list marker, in a quote or in emphasis.
-    tolower(flat) ~ /^[ >*+_-]*([0-9]+[.)][ >*+_-]*)?(source|acceptance|blocked +by)[ *_]*:/ {
+    # below: behind another list marker, in a quote or with emphasis.
+    { bare = tolower(flat); gsub(/[*_]/, "", bare) }
+    bare ~ /^[ >+-]*([0-9]+[.)][ >+-]*)?(source|acceptance|blocked +by) *:/ {
       if ($0 !~ /^  - (Source|Acceptance|Blocked by): / || flat !~ /^  - [A-Za-z ]+: +[^ ]/) { fail("write the field as two spaces, then - Name: value"); next }
     }
     /^  - Source: / { source = 1 }
@@ -131,6 +132,10 @@ try 'blocker in a numbered list' fail "$ready"$'  1. Blocked by: someone'
 try 'blocker in a parenthesised list' fail "$ready"$'  1) Blocked by: someone'
 try 'blocker in a quote' fail "$ready"$'  > - Blocked by: someone'
 try 'blocker with a bold name' fail "$ready"$'  - **Blocked by**: someone'
+try 'blocker with one bold word' fail "$ready"$'  - **Blocked** by: wait'
+try 'blocker with its second word bold' fail "$ready"$'  - Blocked **by**: wait'
+try 'blocker with emphasis inside a word' fail "$ready"$'  - Bl*ock*ed _b_y: wait'
+try 'source with emphasis inside it' fail $'## Blocked\n## Ready\n- `x`: **Do it.**\n  - So**ur**ce: here\n  - Acceptance: done'
 try 'blocker with an underlined name' fail "$ready"$'  - _Blocked by:_ someone'
 try 'blocker after a no-break space' fail "$ready  -${nbsp}Blocked by: someone"
 try 'blocker with a no-break space in its name' fail "$ready  - Blocked${nbsp}by: someone"
