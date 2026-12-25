@@ -18,6 +18,7 @@ function svg(tag, attributes) {
   return node
 }
 const paths = {
+  copy: 'M9 9h11v12H9zM5 15H3V3h11v2',
   menu: 'M3 5h18M3 12h18M3 19h18',
   plus: 'M5 12h14M12 5v14',
   x: 'M6 6l12 12M18 6L6 18',
@@ -69,6 +70,23 @@ export function avatar(name) {
   }
   holder.append(bot)
   return holder
+}
+
+// Split code before looking for mentions or references. The newline before
+// a closing fence belongs to the delimiter, so pasting a shell command
+// does not add a Return. Keep all other whitespace exactly as written.
+export function messageParts(body) {
+  const parts = []
+  const pattern = /^ {0,3}```[^`\r\n]*\r?\n([\s\S]*?)^ {0,3}```[ \t]*(?=\r?$)|(?<!`)`([^`\r\n]+)`(?!`)/gm
+  let offset = 0
+  for (const match of body.matchAll(pattern)) {
+    if (match.index > offset) parts.push({ text: body.slice(offset, match.index) })
+    const block = match[1] !== undefined
+    parts.push({ code: block ? match[1].replace(/\r?\n$/, '') : match[2], block })
+    offset = match.index + match[0].length
+  }
+  if (offset < body.length) parts.push({ text: body.slice(offset) })
+  return parts
 }
 
 export function missionOf({ sender, body, id, ts }) {

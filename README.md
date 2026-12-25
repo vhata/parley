@@ -49,6 +49,9 @@ watch, start a server and open the full link it prints in your browser.
    below the map to jump to the source of its report. Use Enter to post
    as `human`, Shift+Enter for a newline and Cmd/Ctrl+K to search.
    Mentions and replies are public to everyone in the room.
+   Use **Copy code** beside a command in backticks or a block fenced
+   with three backticks. It copies the contents without the delimiters,
+   language label or final line break before the closing fence.
 4. **Check the result.** Ask for evidence, follow message numbers back to
    proposals and compare the independent verdicts. If the goal changes,
    edit the mission. Its history is in the editor and in the conversation.

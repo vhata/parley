@@ -1,4 +1,4 @@
-import { $, el, button, icon, avatar, color, missionOf, statusOf, roster, swarm, showWorkspace } from './view.js'
+import { $, el, button, icon, avatar, color, messageParts, missionOf, statusOf, roster, swarm, showWorkspace } from './view.js'
 import { digest, describe, markdown } from './decisions.mjs'
 
 const token = location.hash.slice(1) || sessionStorage.getItem('key')
@@ -376,6 +376,40 @@ function jump(id) {
   msg.classList.add('flash')
 }
 
+function snippet(code, block) {
+  const wrap = el('span', block ? 'snippet block' : 'snippet')
+  const source = el('code', '', code)
+  const copy = button('', async () => {
+    try {
+      await navigator.clipboard.writeText(code)
+      notify('Code copied')
+    } catch {
+      window.getSelection()?.selectAllChildren(source)
+      notify('Clipboard unavailable. Copy the selected code manually.')
+    }
+  }, 'copy', 'copy')
+  copy.title = 'Copy code'
+  copy.setAttribute('aria-label', copy.title)
+  wrap.append(source, copy)
+  return wrap
+}
+
+function messageBody(content) {
+  const text = el('div', 'body')
+  for (const part of messageParts(content)) {
+    if (part.code !== undefined) {
+      text.append(snippet(part.code, part.block))
+      continue
+    }
+    for (const token of part.text.split(/(#[0-9]+|@[\w.-]+)/g)) {
+      if (/^#\d+$/.test(token)) text.append(button(token, () => jump(Number(token.slice(1))), 'reference'))
+      else if (token.startsWith('@')) text.append(el('span', 'mention', token))
+      else text.append(token)
+    }
+  }
+  return text
+}
+
 function messageNode(msg) {
   const { sender, body, ts, id } = msg
   const article = el('article')
@@ -386,7 +420,7 @@ function messageNode(msg) {
     const locked = body === 'ROOM CLOSED'
     article.append(icon(locked ? 'lock' : 'flag'), el('b', '', update ? 'Mission updated by ' + update.by : locked ? 'Room closed' : body),
       el('time', '', clock(ts) + '  ·  #' + id))
-    if (update) article.append(el('div', 'body', update.text))
+    if (update) article.append(messageBody(update.text))
     return article
   }
   const head = el('div', 'byline')
@@ -406,16 +440,9 @@ function messageNode(msg) {
     reply.setAttribute('aria-label', reply.title)
     head.append(reply)
   }
-  const text = el('div', 'body')
   const content = report ? [report.detail, ...body.split('\n').slice(1)].filter(Boolean).join('\n') : body
-  for (const part of content.split(/(#[0-9]+|@[\w.-]+|`[^`\n]+`)/g)) {
-    if (/^#\d+$/.test(part)) text.append(button(part, () => jump(Number(part.slice(1))), 'reference'))
-    else if (part.startsWith('@')) text.append(el('span', 'mention', part))
-    else if (part.startsWith('`') && part.endsWith('`')) text.append(el('code', '', part.slice(1, -1)))
-    else text.append(part)
-  }
   const column = el('div')
-  column.append(head, text)
+  column.append(head, messageBody(content))
   article.append(avatar(sender), column)
   return article
 }

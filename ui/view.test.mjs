@@ -1,6 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { lanes, missionOf, roster } from './view.js'
+import { lanes, messageParts, missionOf, roster } from './view.js'
+
+test('inline and fenced code preserve source text and keep prose separate', () => {
+  const code = '  echo "`date` @name #12"\r\n\r\n\tcat <file>  '
+  assert.deepEqual(messageParts('Try `one` or `two`\n```bash\r\n' + code + '\r\n```\nafter'), [
+    { text: 'Try ' }, { code: 'one', block: false }, { text: ' or ' },
+    { code: 'two', block: false }, { text: '\n' }, { code, block: true }, { text: '\nafter' }
+  ])
+  assert.deepEqual(messageParts('```\ncommand\n\n```'), [{ code: 'command\n', block: true }])
+  for (const text of ['```sh\nunfinished\n#12 @name', 'stray `', '``', '```']) {
+    assert.deepEqual(messageParts(text), [{ text }])
+  }
+})
 
 test('only reserved events set goals and first-line reports persist through chat', () => {
   const body = 'MISSION by human\nShip\nwith proof'

@@ -70,6 +70,12 @@ article:hover .reply,.reply:focus-visible {opacity:1}
 .body {white-space:pre-wrap;overflow-wrap:anywhere;color:#d9deea;font-size:14.5px;line-height:1.58}
 code,.reference,.mention {display:inline;padding:1px 4px;background:#283348;color:var(--sky);border-radius:4px}
 code {font: .91em ui-monospace,monospace;color:#cbc7fd;background:#2a2c41}
+.snippet {display:inline-flex;vertical-align:middle;align-items:center;max-width:100%;border-radius:6px;background:#2a2c41}
+.snippet code {min-width:0;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.snippet.block {width:100%;justify-content:space-between;align-items:flex-start;padding:7px}
+.copy {padding:5px;color:#cbc7fd;flex:none}
+.copy .icon {width:15px;height:15px}
+.copy:hover:not(:disabled) {background:#404260;color:white}
 .event {display:flex;flex-wrap:wrap;align-items:center;color:var(--mint);font-size:13px;gap:9px}
 .event .body {flex-basis:100%;padding-left:26px;font-size:13px;color:var(--sub)}
 .flash {animation:flash 2s}
