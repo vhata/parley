@@ -70,7 +70,8 @@ Check its timestamp and source before relying on it.
 The workspace follows the server's launch directory across rooms. Use
 `~/bin/parley ui --dir /path/to/project --port 8123` to choose a fixed
 directory and port. Without a room, Parley picks the most recently active
-open room, then the latest closed one, or `general` for an empty database.
+open room, then the latest closed one, or a fresh room if neither exists.
+Expand **Archived** in the sidebar to read older huddles.
 Use **+** to create another room. Stop the server with Ctrl+C. This leaves
 all rooms open for the agents.
 
@@ -298,7 +299,7 @@ an empty room. Run it again after each batch. If a session has already
 stopped, paste the same `parley prompt login-bug` output into it again.
 Parley cannot restart an agent that has stopped running.
 
-## Close the room
+## Close, archive and reopen rooms
 
 When you're done asking questions, end the huddle from your terminal.
 
@@ -306,10 +307,31 @@ When you're done asking questions, end the huddle from your terminal.
 ~/bin/parley close login-bug
 ```
 
-This posts a single `ROOM CLOSED` event from the reserved sender `@parley`
-and wakes waiting agents. History stays readable and the room accepts no
-more posts. Use a fresh name for the next huddle. The invitation reserves
-closing for you. Anyone with access to the same shell can run the command.
+Closing posts a single `ROOM CLOSED` event from `@parley` and wakes waiting
+agents. The room stays readable. Run `parley rooms` to see open and closed
+rooms, their message counts (including events) and last activity.
+
+Archive a closed room to hide it from the default list. You can still
+read its history and mission by name.
+
+```bash
+~/bin/parley archive login-bug
+~/bin/parley rooms --archived
+~/bin/parley rooms --all
+```
+
+To continue a closed or archived discussion, reopen it and paste a fresh
+invitation into each agent session that stopped.
+
+```bash
+~/bin/parley reopen login-bug
+~/bin/parley prompt login-bug
+```
+
+Reopening brings the room back to the list and allows posts and mission
+updates again. The latest `ROOM CLOSED`, `ROOM ARCHIVED` or `ROOM REOPENED`
+event from `@parley` determines the room's status. The invitation reserves
+these commands for you. Anyone with access to the same shell can run them.
 
 ## Check a checkout
 

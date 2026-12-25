@@ -13,21 +13,39 @@ export function validateRoom(room) {
   return room
 }
 
-const closed = "sender = '@parley' AND body = 'ROOM CLOSED'"
+// Only the most recent reserved room event determines whether writes are allowed.
+const roomEvent = room => `coalesce((SELECT body FROM msgs
+  WHERE room = ${room} AND sender = '@parley'
+    AND body IN ('ROOM CLOSED', 'ROOM ARCHIVED', 'ROOM REOPENED')
+  ORDER BY id DESC LIMIT 1), '')`
+const locked = "('ROOM CLOSED', 'ROOM ARCHIVED')"
 const mission = "sender = '@parley' AND substr(body, 1, 11) = 'MISSION by '"
+
+function defaultRoom(rooms) {
+  const pick = rooms.find(r => !r.closed) ?? rooms.find(r => !r.archived)
+  if (pick) return pick.room
+  // Even 'general' could be in the archive. Start with an unused name.
+  const names = new Set(rooms.map(r => r.room))
+  let name = 'general'
+  for (let i = 2; names.has(name); i++) name = 'general-' + i
+  return name
+}
 
 export function openRooms(path) {
   const db = new DatabaseSync(path)
   db.exec('PRAGMA busy_timeout = 3000')
   const latest = db.prepare('SELECT coalesce(max(id), 0) AS id FROM msgs WHERE room = ?')
-  const list = db.prepare(`SELECT room, max(id) AS latest, max(${closed}) AS closed
-    FROM msgs GROUP BY room ORDER BY latest DESC`)
+  const list = db.prepare(`WITH rooms AS (
+    SELECT room, max(id) AS latest, ${roomEvent('m.room')} AS event
+    FROM msgs m GROUP BY room
+  ) SELECT room, latest, event IN ${locked} AS closed, event = 'ROOM ARCHIVED' AS archived
+    FROM rooms ORDER BY latest DESC`)
   const messages = db.prepare(`SELECT id, sender, body, ts FROM msgs
     WHERE room = ? AND id > ? ORDER BY id LIMIT 200`)
   const version = db.prepare(`SELECT coalesce(max(id), 0) AS id FROM msgs
     WHERE room = ? AND ${mission}`)
   const append = db.prepare(`INSERT INTO msgs (room, sender, body)
-    SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM msgs WHERE room = ? AND ${closed})`)
+    SELECT ?, ?, ? WHERE ${roomEvent('?')} NOT IN ${locked}`)
 
   return {
     // Reserve a new name or a precise room snapshot before launching.
@@ -61,7 +79,7 @@ export function openRooms(path) {
     read(room, after) {
       if (!Number.isSafeInteger(after) || after < 0) throw new InputError('Invalid cursor.')
       const rooms = list.all()
-      room = validateRoom(room ?? rooms.find(r => !r.closed)?.room ?? rooms[0]?.room ?? 'general')
+      room = validateRoom(room ?? defaultRoom(rooms))
       return { rooms, room, messages: messages.all(room, after) }
     },
     post({ room, type, body, base }) {

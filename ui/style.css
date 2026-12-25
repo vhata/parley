@@ -35,6 +35,9 @@ button:disabled {cursor:default;opacity:.48}
 .hash {font-size:23px;font-weight:400;color:var(--muted);line-height:1}
 #rooms,#feed,#members,#tree {overflow:auto;overscroll-behavior:contain;min-height:0}
 #rooms {padding:0 10px;flex:1}
+#archive {margin-top:10px;border-top:1px solid var(--line)}
+#archive summary {padding:12px;color:var(--sub);cursor:pointer;font-weight:550}
+#archive summary:hover {color:var(--text)}
 .room {width:100%;justify-content:flex-start;padding:10px 12px;gap:11px;margin:2px 0;font-weight:500}
 .room .hash,.room .icon {font-size:19px;width:16px}
 .room[aria-current] {background:#1e3739;color:var(--mint);font-weight:600}

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openRooms } from './room.mjs'
 
-test('human posts and mission revisions share the existing log and respect other writers', t => {
+function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'parley-'))
   const path = join(dir, 'test.db')
   const db = new DatabaseSync(path)
@@ -17,6 +17,11 @@ test('human posts and mission revisions share the existing log and respect other
     db.close()
     rmSync(dir, { recursive: true })
   })
+  return { db, client }
+}
+
+test('human posts and mission revisions share the existing log and respect other writers', t => {
+  const { db, client } = fixture(t)
   const room = "it's #14"
   const edit = { room, type: 'mission', body: 'Ship\nwith proof', base: 0 }
   assert.equal(client.read(null, 0).room, 'general')
@@ -64,4 +69,41 @@ test('human posts and mission revisions share the existing log and respect other
   assert.throws(() => client.prepareRoom('untitled', '', empty.id, 'AGENTS REQUESTED'), /mission/)
   const { id: instructions } = client.post({ ...reply, room: 'untitled', body: 'Start work' })
   client.prepareRoom('untitled', '', instructions, 'AGENTS REQUESTED')
+})
+
+test('archived rooms keep history, leave the default selection and reopen in place', t => {
+  const { db, client } = fixture(t)
+  const room = 'general'
+  const event = db.prepare("INSERT INTO msgs(room, sender, body) VALUES (?, '@parley', ?)")
+  const edit = { room, type: 'mission', body: 'Continue', base: 0 }
+  const reply = { room, type: 'message', body: 'ROOM ARCHIVED' }
+  client.post(reply)
+  event.run('other', 'ROOM CLOSED')
+  assert.equal(client.read(null, 0).room, room)
+  event.run(room, 'ROOM CLOSED')
+  event.run(room, 'ROOM ARCHIVED')
+  assert.equal(client.read(null, 0).room, 'other')
+  const history = client.read(room, 0)
+  assert.equal(history.rooms[0].archived, 1)
+  assert.equal(history.rooms[0].closed, 1)
+  assert.equal(history.messages.length, 3)
+  assert.throws(() => client.prepareRoom(room, '', history.rooms[0].latest, 'AGENTS REQUESTED'), /closed/)
+  assert.equal(client.record(room, 'AGENT EXITED'), 0)
+  assert.throws(() => client.post(reply), /closed/)
+  assert.throws(() => client.post(edit), /closed/)
+  event.run('other', 'ROOM ARCHIVED')
+  assert.equal(client.read(null, 0).room, 'general-2')
+  event.run(room, 'ROOM REOPENED')
+  client.post(edit)
+  client.post(reply)
+  const resumed = client.read(null, history.rooms[0].latest)
+  assert.equal(resumed.room, room)
+  assert.equal(resumed.rooms[0].archived, 0)
+  assert.equal(resumed.rooms[0].closed, 0)
+  assert.equal(resumed.messages[0].body, 'ROOM REOPENED')
+  client.prepareRoom(room, '', resumed.rooms[0].latest, 'AGENTS REQUESTED')
+  assert.equal(client.record(room, 'AGENT STARTED'), 1)
+  event.run(room, 'ROOM CLOSED')
+  assert.equal(client.record(room, 'AGENT EXITED'), 0)
+  assert.throws(() => client.post(reply), /closed/)
 })

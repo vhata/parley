@@ -78,21 +78,30 @@ function renderRooms() {
   for (const name of new Set([room, ...drafts.keys()])) {
     if (!list.some(item => item.room === name)) list.unshift({ room: name, latest: 0 })
   }
-  const nodes = []
+  const current = [], archived = []
   for (const item of list) {
     const name = item.room
     const link = button('', () => switchRoom(name), 'room')
-    link.title = name
+    const state = item.archived ? ', archived' : item.closed ? ', closed' : ''
+    link.title = visibleName(name) + state
     link.append(item.closed ? icon('lock') : el('span', 'hash', '#'), el('span', 'truncate', visibleName(name)))
-    if (name === room) link.setAttribute('aria-current', 'page')
-    else if ((seen.get(name) ?? 0) < item.latest) {
-      link.append(el('span', 'unread'))
-      link.setAttribute('aria-label', name + ', unread messages')
+    const unread = name !== room && (seen.get(name) ?? 0) < item.latest
+    link.setAttribute('aria-label', link.title + (unread ? ', unread messages' : ''))
+    if (name === room) {
+      link.setAttribute('aria-current', 'page')
+      if (item.closed) $('lockMessage').textContent = item.archived
+        ? 'Room archived · History is read-only' : 'Room closed · History is read-only'
     }
+    if (unread) link.append(el('span', 'unread'))
     if (name !== room && drafts.has(name)) link.append(icon('edit'))
-    nodes.push(link)
+    if (item.archived) archived.push(link)
+    else current.push(link)
   }
-  $('rooms').replaceChildren(...nodes)
+  $('currentRooms').replaceChildren(...current)
+  $('archivedRooms').replaceChildren(...archived)
+  $('archiveLabel').textContent = 'Archived · ' + archived.length
+  $('archive').hidden = !archived.length
+  if (!archived.length) $('archive').open = false
 }
 
 function switchRoom(name) {
@@ -410,6 +419,12 @@ function messageBody(content) {
   return text
 }
 
+const roomEvents = new Map([
+  ['ROOM CLOSED', ['lock', 'Room closed']],
+  ['ROOM ARCHIVED', ['folder', 'Room archived']],
+  ['ROOM REOPENED', ['refresh', 'Room reopened']]
+])
+
 function messageNode(msg) {
   const { sender, body, ts, id } = msg
   const article = el('article')
@@ -417,8 +432,8 @@ function messageNode(msg) {
   const update = missionOf(msg)
   if (sender === '@parley') {
     article.className = 'event'
-    const locked = body === 'ROOM CLOSED'
-    article.append(icon(locked ? 'lock' : 'flag'), el('b', '', update ? 'Mission updated by ' + update.by : locked ? 'Room closed' : body),
+    const [symbol, label] = roomEvents.get(body) ?? ['flag', update ? 'Mission updated by ' + update.by : body]
+    article.append(icon(symbol), el('b', '', label),
       el('time', '', clock(ts) + '  ·  #' + id))
     if (update) article.append(messageBody(update.text))
     return article
