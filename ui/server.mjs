@@ -83,27 +83,8 @@ async function invitation(room, workflow) {
   return stdout
 }
 
-async function profile(path, { room, name, avatar }, handle = 'human') {
+async function startRoom({ room, goal = '', claude = 0, codex = 0, workflow = false, confirmed, base = 0 }) {
   validateRoom(room)
-  const icon = path === '/avatar'
-  if (icon && (typeof avatar !== 'string' || !/^(-|[a-z]{1,24})$/.test(avatar)))
-    throw new InputError('Choose an avatar from the list.')
-  if (!icon && (typeof name !== 'string' || !/^(-|[A-Za-z][A-Za-z0-9_-]{0,23})$/.test(name)))
-    throw new InputError('Start with a letter and use up to 24 letters, numbers, underscores or hyphens.')
-  // Use the same atomic room and name checks as terminal clients.
-  try {
-    await promisify(execFile)(cli, [icon ? 'avatar' : 'rename', room, handle, icon ? avatar : name], { timeout: 6000 })
-  } catch (err) {
-    if (icon && err.code === 1) throw new InputError('Check that the room is open and choose an available avatar.', 409)
-    if (err.code === 1) throw new InputError('Name unavailable. Check that the room is open and choose an unused name.', 409)
-    throw err
-  }
-  return {}
-}
-
-async function startRoom({ room, goal = '', claude = 0, codex = 0, workflow = false, confirmed, base = 0 }, guest, authorization) {
-  validateRoom(room)
-  if (guest && !base) throw new InputError('This link cannot create a new room.', 403)
   if (!room.trim() || room.length > 120 || typeof goal !== 'string' || goal.includes('\0') || goal.length > 15000)
     throw new InputError('Use a room name up to 120 characters and a mission up to 15,000 characters.')
   if (![claude, codex, base].every(n => Number.isSafeInteger(n) && n >= 0) ||
@@ -118,10 +99,7 @@ async function startRoom({ room, goal = '', claude = 0, codex = 0, workflow = fa
   if (!base && !goal.trim()) throw new InputError('Set a mission for your agents.')
   const { launchAgents } = await import('./launcher.mjs')
   const prompt = await invitation(room, workflow)
-  // The prompt is built asynchronously. A room host may have revoked the
-  // link since we read the form, before reserving the actual launch.
-  if (guest) guests.authenticate(authorization)
-  const handles = db.prepareRoom(room, goal.trim(), base, { claude, codex }, guest)
+  const handles = db.prepareRoom(room, goal.trim(), base, { claude, codex })
   return launchAgents({ room, dir, claude, codex, handles, prompt, record: body => db.record(room, body) })
 }
 
@@ -156,19 +134,27 @@ async function serve(req, res) {
     const room = searchParams.get('room') ?? guest?.room
     if (guest && (room !== guest.room || (body && body.room !== guest.room)))
       throw new InputError('Open a personal link for that room.', 403)
+    // Default to owner-only for new endpoints. The database checks the
+    // current role and invitation again under the lock for each write.
+    if (guest && !['/state', '/post', '/rename', '/avatar', '/invite', '/revoke',
+      '/close', '/archive', '/reopen'].includes(pathname))
+      throw new InputError('Only the owner can do that.', 403)
     let data
     if (req.method === 'GET' && pathname === '/state') {
       data = db.read(room ?? initial, Number(searchParams.get('after')))
       if (guest) data.rooms = data.rooms.filter(item => item.room === guest.room)
-      data.viewer = { handle: guest?.handle ?? 'human', role: 'host', scoped: Boolean(guest) }
-      data.guests = guests.handles(data.room)
-      if (allowAgents) data.launchDir = dir
+      const role = guest ? db.roleOf(guest) : 'owner'
+      data.viewer = { handle: guest?.handle ?? 'human', role, scoped: Boolean(guest) }
+      if (role === 'owner' || role === 'admin') data.guests = guests.handles(data.room)
+      if (!guest && allowAgents) data.launchDir = dir
     } else if (req.method === 'GET' && pathname === '/workspace') {
       data = await inspect()
     } else if (req.method === 'GET' && pathname === '/prompt') {
       data = { prompt: await invitation(room, searchParams.get('workflow') === '1') }
     } else if (req.method === 'POST' && pathname === '/create') {
-      data = await startRoom(body, guest, authorization)
+      data = await startRoom(body)
+    } else if (req.method === 'POST' && pathname === '/role') {
+      data = db.setRole(body, guest)
     } else if (req.method === 'POST' && pathname === '/invite') {
       data = guests.invite(body, guestOrigin, guest)
     } else if (req.method === 'POST' && pathname === '/revoke') {
@@ -176,7 +162,7 @@ async function serve(req, res) {
     } else if (req.method === 'POST' && ['/close', '/archive', '/reopen'].includes(pathname)) {
       data = db.transition(pathname.slice(1), body, guest)
     } else if (req.method === 'POST' && (pathname === '/rename' || pathname === '/avatar')) {
-      data = await profile(pathname, body, guest?.handle)
+      data = db.profile(pathname, body, guest)
     } else if (req.method === 'POST' && pathname === '/decide') {
       data = db.decide(body, guest)
     } else if (req.method === 'POST' && pathname === '/post') {

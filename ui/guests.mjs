@@ -21,16 +21,21 @@ export function guestAccess(db) {
   }
   return {
     handles,
-    invite({ room, handle }, origin, issuer) {
+    invite({ room, handle, role }, origin, issuer) {
+      if (issuer && handle !== undefined) throw new InputError('Only the owner can restore access.', 403)
       if (handle !== undefined && handles(room).includes(handle))
         throw new InputError('That person already has an active link. Revoke it first.', 409)
       const token = randomBytes(32).toString('hex')
-      const guest = db.invite(room, handle, issuer)
+      const guest = db.invite(room, handle, issuer, role)
       active.set(key('Bearer ' + token), guest)
       return { handle: guest.handle, link: origin + '/#' + token }
     },
     revoke({ room, handle }, issuer) {
       validateRoom(room)
+      // Personal links with no management rights must not learn which
+      // handles have a live link from the response to a revoke request.
+      if (issuer && db.roleOf(issuer) !== 'admin')
+        throw new InputError('Your role does not allow this action.', 403)
       for (const [id, guest] of active) {
         if (guest.room !== room || guest.handle !== handle || !lookup(id)) continue
         db.revoke(guest, issuer)
@@ -41,7 +46,7 @@ export function guestAccess(db) {
     },
     authenticate(authorization) {
       const guest = authorization && lookup(key(authorization))
-      if (!guest) throw new InputError('Open a current personal link or the private host link.', 403)
+      if (!guest) throw new InputError('Open a current personal link or the private owner link.', 403)
       return guest
     }
   }
