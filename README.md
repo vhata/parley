@@ -80,7 +80,8 @@ The workspace follows the server's launch directory across rooms. Use
 `~/bin/parley ui --dir /path/to/project --port 8123` to choose a fixed
 directory and port. Without a room, Parley picks the most recently active
 open room, then the latest closed one, or a fresh room if neither exists.
-Expand **Archived** in the sidebar to read older huddles.
+The sidebar and room header label read-only rooms **Closed** or
+**Archived**. Expand **Archived** in the sidebar to read older huddles.
 Use **+** to create another room. Stop the server with Ctrl+C. This leaves
 all rooms open for the agents.
 

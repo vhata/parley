@@ -18,7 +18,8 @@ main header {padding:0 var(--pad)}
 h1,h2,h3,p {margin:0}
 h1,h3 {font-size:19px;letter-spacing:-.35px}
 h1,.truncate,h2,#revision {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-h1,.section h2 {margin-right:auto}
+#find {margin-left:auto}
+.section h2 {margin-right:auto}
 h2 {font-size:12px;font-weight:650;letter-spacing:1.4px;text-transform:uppercase;color:var(--sub)}
 aside header h2 {font-size:16px;color:var(--text);text-transform:none;letter-spacing:-.1px}
 .icon {width:18px;height:18px;flex:none;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -40,6 +41,9 @@ button:disabled {cursor:default;opacity:.48}
 #archive summary:hover {color:var(--text)}
 .room {width:100%;justify-content:flex-start;padding:10px 12px;gap:11px;margin:2px 0;font-weight:500}
 .room .hash,.room .icon {font-size:19px;width:16px}
+.roomLabel {display:grid;min-width:0;text-align:left}
+.roomState {flex:none;color:#ffc583;font-size:12px;font-weight:600}
+#roomState {padding:2px 8px;border-radius:6px;background:#ffc58318}
 .room[aria-current] {background:#1e3739;color:var(--mint);font-weight:600}
 .room[aria-current] .hash {color:inherit}
 .unread,#connection::before {display:inline-block;content:'';width:7px;height:7px;border-radius:50%;background:var(--mint);flex:none}
@@ -186,7 +190,7 @@ dialog::backdrop,#shade {background:#050910ab;backdrop-filter:blur(3px)}
   body {grid-template-columns:minmax(0,1fr)}
   nav {position:fixed;inset:0 auto 0 0;width:min(260px,92vw);display:none;z-index:3}
   .mobile {display:flex!important}
-  #invite span,#composer small {display:none}
+  #invite span,#invite:disabled,#composer small {display:none}
   #invite {border:0;padding:7px}
   header {height:55px;gap:5px}
   #mission {margin-top:10px;padding:10px 12px}

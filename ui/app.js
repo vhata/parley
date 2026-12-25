@@ -86,15 +86,19 @@ function renderRooms() {
   for (const item of list) {
     const name = item.room
     const link = button('', () => switchRoom(name), 'room')
-    const state = item.archived ? ', archived' : item.closed ? ', closed' : ''
-    link.title = visibleName(name) + state
-    link.append(item.closed ? icon('lock') : el('span', 'hash', '#'), el('span', 'truncate', visibleName(name)))
+    const state = item.archived ? 'Archived' : item.closed ? 'Closed' : ''
+    link.title = visibleName(name) + (state ? ', ' + state.toLowerCase() : '')
+    const label = el('span', 'roomLabel')
+    label.append(el('span', 'truncate', visibleName(name)))
+    if (state) label.append(el('span', 'roomState', state))
+    link.append(item.closed ? icon('lock') : el('span', 'hash', '#'), label)
     const unread = name !== room && (seen.get(name) ?? 0) < item.latest
     link.setAttribute('aria-label', link.title + (unread ? ', unread messages' : ''))
     if (name === room) {
       link.setAttribute('aria-current', 'page')
-      if (item.closed) $('lockMessage').textContent = item.archived
-        ? 'Room archived · History is read-only' : 'Room closed · History is read-only'
+      $('roomState').textContent = state
+      $('roomState').hidden = !state
+      if (state) $('lockMessage').textContent = 'Room ' + state.toLowerCase() + ' · History is read-only'
     }
     if (unread) link.append(el('span', 'unread'))
     if (name !== room && drafts.has(name)) link.append(icon('edit'))
