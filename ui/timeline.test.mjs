@@ -163,6 +163,7 @@ test('older posts that name a full commit, or one after at, from or to, report i
   for (const body of ['Unlabeled ae003d1 and b6d65bd.', 'Ask codex-147a266e5fbf or claude-67c3085ed049',
     'Agent codex-' + full + ' and x' + full + ' and ' + full + '9', 'See .git/objects/' + full + ' and ' + full + '/README and ' + full + '.patch',
     'Moved to 1234567 and at 20261225 from 0000000', 'Went to defaced and from acceded to decade', 'Link to ae003d1.js or to ae003d1/x or to ae003d1-old',
+    'commit abc1234.js is a file', 'commit 1111111/file and sha: abc1234-old and revision abc1234x', 'Ping @' + full + ' please',
     '> at ' + full, '```\nat ' + full + '\n```', 'A' + 'b'.repeat(40), 'at ' + 'a1'.repeat(21)])
     assert.deepEqual(values(body), [], body)
   // No more than a dozen items, however long the post.

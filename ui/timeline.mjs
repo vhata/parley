@@ -6,8 +6,8 @@ const first = text => text.trim().split('\n', 1)[0].trim()
 const short = text => text.length > 180 ? text.slice(0, 179).replace(/[\uD800-\uDBFF]$/, '') + '…' : text
 
 const alone = '(?![\\w/-]|\\.\\w)'
-const prose = new RegExp('\\b(?:commit|revision|sha)[: ]+([a-f0-9]{7,40})\\b|`([a-f0-9]{7,40})`' +
-  '|(?<![\\w./-])([a-f0-9]{40})' + alone + '|\\b(?:at|from|to) ([a-f0-9]{7,40})' + alone, 'gi')
+const prose = new RegExp('\\b(?:commit|revision|sha)[: ]+([a-f0-9]{7,40})' + alone + '|`([a-f0-9]{7,40})`' +
+  '|(?<![\\w./@-])([a-f0-9]{40})' + alone + '|\\b(?:at|from|to) ([a-f0-9]{7,40})' + alone, 'gi')
 
 // Only direct reports, never a Git lookup or an assertion that a check passed.
 // Bound the preview. The source message always retains the complete evidence.
