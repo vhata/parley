@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { accessSync, constants, realpathSync } from 'node:fs'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { workspaceEnv } from './workspace.mjs'
 
 const checkout = fileURLToPath(new URL('../', import.meta.url))
 
@@ -33,7 +34,7 @@ export async function launchAgents({ room, dir, prompt, claude, codex, record })
     throw new RangeError('Choose up to six agents.')
   const db = resolve(process.env.PARLEY_DB)
   const dirs = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute)
-  const env = { ...process.env, PARLEY_DB: db, PARLEY_ROOM: room,
+  const env = { ...workspaceEnv(), PARLEY_DB: db, PARLEY_ROOM: room,
     PATH: [checkout, ...dirs].join(delimiter) }
 
   function start(kind) {

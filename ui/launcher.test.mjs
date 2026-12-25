@@ -1,11 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { launchAgents } from './launcher.mjs'
+import { workspace } from './workspace.mjs'
 
 function fixture(t) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'parley-launch-')))
@@ -68,6 +70,25 @@ test('a mixed team gets individual handles, the project, database and exact stdi
     assert.ok(events.includes(`AGENT EXITED ${kind} ${handle} (exit 0)`))
   }
   assert.equal(handles.size, 3)
+})
+
+test('agents see the same repository as the workspace when started from a Git hook', async t => {
+  const git = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  const { home, bin, options, stub, waitForExits } = fixture(t)
+  symlinkSync(git, join(bin, 'git'))
+  const other = join(home, 'other')
+  execFileSync('git', ['init', '-q', '-b', 'other', other])
+  execFileSync('git', ['init', '-q', '-b', 'chosen', options.dir])
+  Object.assign(process.env, {
+    GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other, GIT_INDEX_FILE: join(other, '.git/index')
+  })
+  assert.equal((await workspace(options.dir)).branch, 'chosen')
+  stub('codex', 'git rev-parse --show-toplevel > "$HOME/root"\ngit rev-parse --git-path index > "$HOME/index"')
+  await launchAgents({ ...options, codex: 1 })
+  await waitForExits(1)
+  assert.equal(readFileSync(join(home, 'root'), 'utf8').trim(), options.dir)
+  assert.equal(readFileSync(join(home, 'index'), 'utf8').trim(), '.git/index')
+  assert.equal(process.env.GIT_WORK_TREE, other)
 })
 
 test('reports missing executables and unsuccessful exits without sharing child output', async t => {
