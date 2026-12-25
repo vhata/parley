@@ -192,9 +192,7 @@ function showPeople() {
     url.value = link
     url.setAttribute('aria-label', 'Private host link')
     url.onfocus = () => url.select()
-    const access = new URL(link).origin === location.origin
-      ? 'This link works on this computer only. Never forward the server’s main port.'
-      : 'Another device needs a trusted encrypted forward to the guest port.'
+    const access = 'For another device, use trusted encrypted forwarding with a link issued on a dedicated guest port. Never forward the main port.'
     const tip = el('p', '', 'Send this link privately to ' + displayName(handle) + '. It is shown only once. ' + access)
     dialog('Host link for #' + target, [tip, url], 'Copy host link', async () => {
       url.select()

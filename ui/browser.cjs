@@ -9,6 +9,40 @@ const { join } = require('node:path')
 const fakeProviders = require('./fake-providers.cjs')
 const { DatabaseSync } = require('node:sqlite')
 
+// A host on the dedicated port creates links on that same port. The
+// browser cannot infer which port it is on from a link's origin alone.
+async function checkHostLinks(browser, cli, env) {
+  const room = 'shared'
+  execFileSync(join(__dirname, '../setup.sh'), { env })
+  execFileSync(cli, ['post', room, 'human', 'Hello'], { env })
+  const server = spawn(cli, ['ui', room, '--dir', env.HOME, '--port', '0', '--guest-port', '0'],
+    { env, stdio: ['ignore', 'pipe', 'inherit'] })
+  try {
+    const main = (await once(server.stdout, 'data'))[0].toString().split(/\s+/)[1]
+    const invite = async link => {
+      const tab = await browser.newPage()
+      tab.setDefaultTimeout(7500)
+      await tab.goto(link)
+      await tab.click('#people')
+      await tab.click('#createLink')
+      await tab.waitForSelector('#content:has-text("launches are disabled")')
+      await tab.click('#confirm')
+      const issued = await tab.getByLabel('Private host link').inputValue()
+      const tip = await tab.textContent('#content p')
+      await tab.close()
+      return { issued, tip }
+    }
+    const first = await invite(main)
+    const next = await invite(first.issued)
+    assert.notEqual(new URL(main).origin, new URL(first.issued).origin)
+    assert.equal(new URL(first.issued).origin, new URL(next.issued).origin)
+    assert.match(next.tip, /encrypted.*guest port/)
+    assert.doesNotMatch(next.tip, /this computer only/)
+  } finally {
+    if (server.kill()) await once(server, 'exit')
+  }
+}
+
 async function check() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'parley-browser-')))
   const env = { HOME: home, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1' }
@@ -52,6 +86,7 @@ async function check() {
       { env: serverEnv, stdio: ['ignore', 'pipe', 'inherit'] })
     const link = (await once(server.stdout, 'data'))[0].toString().split(/\s+/)[1]
     browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || undefined })
+    await checkHostLinks(browser, cli, { ...env, HOME: join(home, 'shared') })
     const page = await browser.newPage({ viewport: { width: 1440, height: 930 } })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
