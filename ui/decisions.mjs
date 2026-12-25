@@ -1,6 +1,6 @@
 // Reads decisions, proposals and milestones out of a room's messages. Pure,
 // so the browser and the command line derive the same answer from one log.
-import { missionOf, statusOf } from './view.js'
+import { missionOf, renameOf, statusOf } from './view.js'
 
 // A marker counts on the first line, or on the second directly after a
 // status line, so a quoted example lower in a message is never a vote.
@@ -86,7 +86,7 @@ export function digest(messages) {
         const pending = decisions.length && [...open, ...awaiting].sort((a, b) => a.id - b.id)
         for (const decision of pending || []) finish(decision, 'lapsed', message)
       } else {
-        note(message, /^ROOM (CLOSED|ARCHIVED)$/.test(body) ? 'closed' : 'event', '@parley', firstLine(body))
+        note(message, /^ROOM (CLOSED|ARCHIVED)$/.test(body) ? 'closed' : 'event', '@parley', renameOf(message)?.text ?? firstLine(body))
       }
       continue
     }

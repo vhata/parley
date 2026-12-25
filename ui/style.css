@@ -50,6 +50,11 @@ button:disabled {cursor:default;opacity:.48}
 .unread,#connection::before {display:inline-block;content:'';width:7px;height:7px;border-radius:50%;background:var(--mint);flex:none}
 .unread {margin-left:auto}
 footer {padding:18px 20px;border-top:1px solid var(--line);gap:12px}
+.identity {min-width:0;flex:1}
+#rename {max-width:100%;color:var(--text);padding:3px 5px;margin-left:-5px}
+#rename .icon {width:14px;color:var(--sub)}
+#rename:disabled {opacity:1}
+#rename:disabled span {display:none}
 #connection {color:var(--sub);font-size:12px}
 #connection::before {margin-right:6px;background:#efb770}
 #connection.live::before {background:var(--mint)}

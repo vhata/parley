@@ -41,6 +41,21 @@ async function startUI(t, ...options) {
   return { cli, env, cwd, room, link, headers, get, post, create }
 }
 
+test('the name editor can only set the human display name in an open room', async t => {
+  const { cli, room, get, link, headers } = await startUI(t)
+  cli('post', room, 'Pip', 'Hello')
+  const rename = (name, origin = link.origin) => fetch(link.origin + '/rename', {
+    method: 'POST', headers: { ...headers, origin }, body: JSON.stringify({ room, sender: 'Pip', name })
+  })
+  assert.equal((await rename('Jo', 'https://example.org')).status, 403)
+  assert.equal((await rename('Bad\nName')).status, 400)
+  assert.equal((await rename('Pip')).status, 409)
+  assert.equal((await rename('Jo')).status, 200)
+  assert.deepEqual((await get('/state')).messages.map(m => m.body), ['Hello', 'RENAME Jo human'])
+  cli('close', room)
+  assert.equal((await rename('Fox')).status, 409)
+})
+
 test('loopback API interleaves CLI traffic and rejects foreign or stale writes', { timeout: 12000 }, async t => {
   const { cli, env, cwd, room, link, headers, get, post, create } = await startUI(t)
   // fetch supplies the URL's Host automatically. Use node:http to send a different one.

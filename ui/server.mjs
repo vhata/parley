@@ -69,12 +69,26 @@ async function readPost(req) {
   throw new InputError('Invalid post.')
 }
 
+const cli = fileURLToPath(new URL('../parley', import.meta.url))
 async function invitation(room, workflow) {
-  const cli = fileURLToPath(new URL('../parley', import.meta.url))
   const args = ['prompt', validateRoom(room)]
   if (workflow) args.push('--workflow')
   const { stdout } = await promisify(execFile)(cli, args, { timeout: 3000 })
   return stdout
+}
+
+async function renameHuman({ room, name }) {
+  validateRoom(room)
+  if (typeof name !== 'string' || !/^(-|[A-Za-z][A-Za-z0-9_-]{0,23})$/.test(name))
+    throw new InputError('Start with a letter and use up to 24 letters, numbers, underscores or hyphens.')
+  // Use the same atomic room and name checks as terminal clients.
+  try {
+    await promisify(execFile)(cli, ['rename', room, 'human', name], { timeout: 6000 })
+  } catch (err) {
+    if (err.code === 1) throw new InputError('Name unavailable. Check that the room is open and choose an unused name.', 409)
+    throw err
+  }
+  return {}
 }
 
 async function startRoom({ room, goal = '', claude = 0, codex = 0, workflow = false, confirmed, base = 0 }) {
@@ -128,6 +142,9 @@ const server = createServer(async (req, res) => {
     } else if (req.method === 'POST' && pathname === '/create') {
       if (req.headers.origin !== origin) throw new InputError('Open the local UI to create a room.', 403)
       data = await startRoom(await readPost(req))
+    } else if (req.method === 'POST' && pathname === '/rename') {
+      if (req.headers.origin !== origin) throw new InputError('Open the local UI to change your name.', 403)
+      data = await renameHuman(await readPost(req))
     } else if (req.method === 'POST' && pathname === '/post') {
       data = db.post(await readPost(req))
     } else {

@@ -7,6 +7,23 @@ const log = (...rows) => rows.map(([sender, body], index) =>
   ({ id: index + 1, sender, body, ts: `2026-01-01 00:00:${String(index).padStart(2, '0')}` }))
 const hello = name => [name, 'Hello']
 
+test('display names do not add voters, split verdicts or transfer human approval', () => {
+  const rows = log(hello('Pip'), hello('Moon Fox'), ['Pip', 'HUMAN DECISION | Go?'],
+    ['@parley', 'RENAME Wren Pip'], ['Pip', 'AGREE #3'], ['@parley', 'RENAME Jo human'])
+  const open = digest(rows)
+  assert.deepEqual(open.agents, ['Pip', 'Moon Fox'])
+  assert.deepEqual(open.decisions[0].owed, ['Moon Fox'])
+  assert.equal(open.decisions[0].state, 'open')
+  const result = digest(log(...rows.map(m => [m.sender, m.body]),
+    ['Moon Fox', 'AGREE #3'], ['human', 'APPROVE #3'], ['Pip', 'PROPOSAL | Done'],
+    ['Moon Fox', 'CONCERNS #9'], ['@parley', 'RENAME Flo Moon Fox'],
+    ['Moon Fox', 'SATISFIED #9'], ['Pip', 'SATISFIED #9']))
+  assert.equal(result.decisions[0].state, 'approved')
+  assert.equal(result.proposals[0].agreed, true)
+  assert.deepEqual(result.proposals[0].satisfied, ['Pip', 'Moon Fox'])
+  assert.match(markdown('test', result), /Moon Fox set the display name to Flo/)
+})
+
 test('a marker counts on line one or directly after a status, never deeper', () => {
   assert.deepEqual(markerOf('DECISION | Add a third agent\nBecause'), { kind: 'DECISION', title: 'Add a third agent' })
   assert.deepEqual(markerOf('STATUS: WORKING | Plan\nHUMAN DECISION | Buy credits'), { kind: 'HUMAN DECISION', title: 'Buy credits' })

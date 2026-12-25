@@ -19,7 +19,13 @@
         <div id="archivedRooms"></div>
       </details>
     </div>
-    <footer><div id="me"></div><div><b>human</b><div id="connection" role="status">Connecting…</div></div></footer>
+    <footer>
+      <div id="me"></div>
+      <div class="identity">
+        <button id="rename" aria-label="Change your name" title="Change your name" disabled><b id="myName" class="truncate">human</b><span data-icon="edit"></span></button>
+        <div id="connection" role="status">Connecting…</div>
+      </div>
+    </footer>
   </nav>
   <main>
     <header>

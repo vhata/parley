@@ -1,4 +1,4 @@
-import { $, el, button, icon, avatar, color, messageParts, missionOf, replyOf, statusOf, roster, swarm, showWorkspace, withReply } from './view.js'
+import { $, el, button, icon, avatar, color, messageParts, missionOf, renameOf, replyOf, statusOf, roster, swarm, showWorkspace, withReply } from './view.js'
 import { digest, describe, markdown, markerOf } from './decisions.mjs'
 
 const token = location.hash.slice(1) || sessionStorage.getItem('key')
@@ -77,6 +77,37 @@ const readingEnd = () => feed.scrollHeight - feed.scrollTop - feed.clientHeight 
 const cursor = () => messages.at(-1)?.id ?? 0
 const visibleName = name => name.trim() ? name : JSON.stringify(name)
 
+// Keep handles in messages, replies and vote tallies. Labels are room-local.
+const aliases = new Map()
+function displayName(handle) {
+  const alias = aliases.get(handle)
+  if (!alias) return visibleName(handle)
+  return handle === 'human' ? alias : alias + ' @' + handle
+}
+
+$('rename').onclick = () => {
+  panel()
+  const target = room
+  const field = el('input')
+  field.setAttribute('aria-label', 'Display name')
+  field.maxLength = 24
+  field.value = aliases.get('human') ?? ''
+  field.placeholder = 'human'
+  field.oninput = () => { $('error').textContent = '' }
+  const hint = el('p', '', 'This name is shared by everyone using the human controls in this room. Start with a letter and use up to 24 ASCII letters, numbers, underscores or hyphens. Clear to reset.')
+  dialog('Change your name', [hint, field], 'Save name', async () => {
+    const name = field.value.trim() || '-'
+    if (name === (aliases.get('human') ?? '-')) return
+    field.readOnly = true
+    try {
+      await api('/rename', { room: target, name })
+      await sync()
+    } finally {
+      field.readOnly = false
+    }
+  })
+}
+
 function renderRooms() {
   const list = rooms.slice()
   for (const name of new Set([room, ...drafts.keys()])) {
@@ -121,6 +152,7 @@ function switchRoom(name) {
   room = name
   messages = []
   byId.clear()
+  aliases.clear()
   mission = undefined
   closed = Boolean(rooms.find(item => item.room === room)?.closed)
   $('name').textContent = visibleName(room)
@@ -227,7 +259,7 @@ $('catchup').onclick = () => {
   }
   const stalled = report.decisions.filter(d => d.stalled)
   if (report.waiting.length || stalled.length) items.push(el('h2', '', 'Needs you'))
-  for (const w of report.waiting) link(w.id, w.agent, w.detail || 'Asked for help')
+  for (const w of report.waiting) link(w.id, displayName(w.agent), w.detail || 'Asked for help')
   for (const d of stalled) {
     link(d.id, d.title || 'Untitled decision',
       `No second agent has joined. Post APPROVE #${d.id} or DECLINE #${d.id} to decide.`)
@@ -236,18 +268,18 @@ $('catchup').onclick = () => {
   for (const d of report.decisions.slice().reverse()) {
     link(d.id, d.title || 'Untitled decision', `${d.state} · ${d.agree.length} agree · ${d.object.length} opposed · ${d.needed} required` +
       (d.state === 'awaiting human' ? ` · Post APPROVE #${d.id} or DECLINE #${d.id}` : '') +
-      (d.state === 'open' && d.owed.length ? ' · waiting for ' + d.owed.join(', ') : ''))
+      (d.state === 'open' && d.owed.length ? ' · waiting for ' + d.owed.map(displayName).join(', ') : ''))
   }
   for (const p of report.proposals.filter(p => !p.superseded)) {
     items.push(el('h2', '', 'Final review'))
     link(p.id, p.title, p.agreed ? 'Everyone is satisfied' :
-      [p.concerns.length && 'Concerns from ' + p.concerns.join(', '),
-        p.owed.length && 'Waiting for ' + p.owed.join(', ')].filter(Boolean).join(' · '))
+      [p.concerns.length && 'Concerns from ' + p.concerns.map(displayName).join(', '),
+        p.owed.length && 'Waiting for ' + p.owed.map(displayName).join(', ')].filter(Boolean).join(' · '))
   }
   items.push(el('h2', '', 'Milestones'))
   if (!report.milestones.length) items.push(el('p', '', 'No milestones yet.'))
   for (const m of report.milestones.slice().reverse()) {
-    link(m.id, describe(m), time(m.ts).toLocaleString())
+    link(m.id, describe({ ...m, who: displayName(m.who) }), time(m.ts).toLocaleString())
   }
   const save = button('Download Markdown', () => {
     const a = el('a')
@@ -330,14 +362,14 @@ function editMission() {
     const history = el('details')
     history.append(el('summary', '', 'Mission history · ' + versions.length))
     for (const v of versions) {
-      history.append(el('b', '', '#' + v.id + ' · ' + v.by + ' · ' + day(v.ts) + ' ' + clock(v.ts)), el('p', 'body', v.text))
+      history.append(el('b', '', '#' + v.id + ' · ' + displayName(v.by) + ' · ' + day(v.ts) + ' ' + clock(v.ts)), el('p', 'body', v.text))
     }
     items.push(history)
   }
   dialog(closed ? 'Mission' : 'Set the mission', items, closed ? '' : 'Save mission', async () => {
     if (!field.value.trim()) throw new Error('Enter the mission.')
     if (base !== (mission?.id ?? 0)) {
-      current.textContent = 'Current mission by ' + mission.by + '\n' + mission.text
+      current.textContent = 'Current mission by ' + displayName(mission.by) + '\n' + mission.text
       base = mission.id
       throw new Error('The mission changed. Review the current text above, then save again to replace it.')
     }
@@ -361,7 +393,7 @@ function mention(agent) {
   input.focus()
 }
 $('mention').onclick = () => {
-  const options = agents.map(a => button('@' + a.name, () => mention(a), 'choice'))
+  const options = agents.map(a => button(aliases.has(a.name) ? displayName(a.name) : '@' + a.name, () => mention(a), 'choice'))
   if (!options.length) options.push(el('p', '', 'Agents appear here after they post.'))
   dialog('Mention an agent', options)
 }
@@ -369,14 +401,14 @@ $('mention').onclick = () => {
 function renderSwarm() {
   agents = roster(messages)
   $('count').textContent = agents.length
-  swarm(agents, a => closed ? jump(a.last.id) : mention(a), closed ? null : invite)
+  swarm(agents, a => closed ? jump(a.last.id) : mention(a), closed ? null : invite, displayName)
   const rows = agents.map(agent => {
     const { name, report, last } = agent
     const msg = report?.message ?? last
     const row = button('', () => jump(msg.id), 'member')
     const info = el('div')
     const top = el('div', 'row')
-    top.append(el('b', 'truncate', name), el('span', 'status', report?.label ?? 'POSTED'))
+    top.append(el('b', 'truncate', displayName(name)), el('span', 'status', report?.label ?? 'POSTED'))
     if (report?.label === 'NEEDS HUMAN') row.classList.add('help')
     const subtitle = report?.detail || msg.body.split('\n')[0]
     info.append(top, el('div', 'truncate', subtitle))
@@ -452,9 +484,9 @@ function quote(parent, preview = false) {
   const content = replyOf(parent, byId, markerOf(body))?.body ?? body
   const excerpt = content.replace(/\s+/g, ' ').trim().slice(0, 140)
   if (preview) link.append('Replying to')
-  link.append(el('b', 'truncate ' + color(sender), visibleName(sender)),
+  link.append(el('b', 'truncate ' + color(sender), displayName(sender)),
     el('span', 'id', '#' + id), el('span', 'truncate', excerpt))
-  link.title = 'Go to #' + id + ' by ' + sender
+  link.title = 'Go to #' + id + ' by ' + displayName(sender)
   return link
 }
 
@@ -475,14 +507,16 @@ function messageNode(msg) {
   const update = missionOf(msg)
   if (sender === '@parley') {
     article.className = 'event'
-    const [symbol, label] = roomEvents.get(body) ?? ['flag', update ? 'Mission updated by ' + update.by : body]
+    const rename = renameOf(msg)
+    const [symbol, label] = roomEvents.get(body) ?? (rename ? ['edit', rename.text]
+      : ['flag', update ? 'Mission updated by ' + displayName(update.by) : body])
     article.append(icon(symbol), el('b', '', label),
       el('time', '', clock(ts) + '  ·  #' + id))
     if (update) article.append(messageBody(update.text))
     return article
   }
   const head = el('div', 'byline')
-  const author = el('b', color(sender), sender)
+  const author = el('b', color(sender), displayName(sender))
   const when = el('time', '', clock(ts))
   when.title = time(ts).toLocaleString()
   head.append(author, when, el('span', 'id', '#' + id))
@@ -520,7 +554,7 @@ function conversation(stick, start = 0) {
   let date = start ? day(messages[start - 1].ts) : ''
   let matches = 0
   for (const msg of messages.slice(start)) {
-    if (query && !('#' + msg.id + ' ' + msg.sender + ' ' + msg.body).toLowerCase().includes(query)) continue
+    if (query && !('#' + msg.id + ' ' + msg.sender + ' ' + msg.body + ' ' + (aliases.get(msg.sender) ?? '')).toLowerCase().includes(query)) continue
     matches++
     const next = day(msg.ts)
     if (date !== next) fragment.append(el('div', 'day', next))
@@ -544,7 +578,9 @@ function render(stick, start = 0) {
   document.title = '#' + room + ' · Parley'
   $('name').textContent = visibleName(room)
   $('goal').textContent = mission?.text ?? (closed ? 'No mission was set.' : 'Set a shared goal for this room…')
-  $('revision').textContent = mission ? '#' + mission.id + ' · ' + mission.by : ''
+  $('revision').textContent = mission ? '#' + mission.id + ' · ' + displayName(mission.by) : ''
+  $('myName').textContent = displayName('human')
+  $('rename').disabled = closed || !messages.length
   $('revision').hidden = !mission
   $('edit').hidden = closed
   $('invite').disabled = closed
@@ -580,9 +616,15 @@ async function sync() {
     launchDir = data.launchDir
     if (!seen.size) for (const item of rooms) seen.set(item.room, item.latest)
     const locked = Boolean(rooms.find(r => r.room === room)?.closed)
-    const refresh = first || locked !== closed
+    let refresh = first || locked !== closed
     closed = locked
     for (const msg of batch) {
+      const rename = renameOf(msg)
+      if (rename) {
+        if (rename.name === '-') aliases.delete(rename.handle)
+        else aliases.set(rename.handle, rename.name)
+        refresh = true
+      }
       mission = missionOf(msg) ?? mission
       messages.push(msg)
       byId.set(msg.id, msg)

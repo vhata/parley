@@ -110,6 +110,15 @@ export function missionOf({ sender, body, id, ts }) {
   if (match) return { by: match[1], text: match[2], id, ts }
 }
 
+export function renameOf({ sender, body }) {
+  const match = sender === '@parley' && /^RENAME (-|[A-Za-z][A-Za-z0-9_-]{0,23}) ([^\r\n]+)$/.exec(body)
+  if (!match) return
+  const [, name, handle] = match
+  const subject = handle === 'human' ? 'You' : handle
+  const text = name === '-' ? subject + ' reset the display name' : subject + ' set the display name to ' + name
+  return { handle, name, text }
+}
+
 export function statusOf(body) {
   const match = /^STATUS: (WORKING|REVIEWING|NEEDS HUMAN|RESOLVED)(?: \| (.*)| (#\d+))?$/.exec(body.split('\n', 1)[0].trim())
   if (match) return { label: match[1], detail: match[2] || match[3] || '' }
@@ -163,7 +172,7 @@ export function roster(messages) {
     Number(b.report?.label === 'NEEDS HUMAN') - Number(a.report?.label === 'NEEDS HUMAN'))
 }
 
-export function swarm(agents, select, invite) {
+export function swarm(agents, select, invite, displayName) {
   const box = $('network')
   box.replaceChildren()
   if (!agents.length) {
@@ -184,7 +193,7 @@ export function swarm(agents, select, invite) {
   }
   const hub = el('div', 'hub')
   hub.append(avatar('human'))
-  hub.title = 'human · you'
+  hub.title = displayName('human') + ' · you'
   place(hub, 160, 74)
   const slots = [[56, 48], [264, 94], [244, 32], [76, 110], [158, 21], [163, 127]]
   agents.slice(0, slots.length).forEach((agent, i) => {
@@ -192,8 +201,8 @@ export function swarm(agents, select, invite) {
     const link = svg('path', { d: `M160 74 Q${x} 74 ${x} ${y}`, class: color(agent.name) })
     chart.append(link)
     const node = button('', () => select(agent), agent.report?.label === 'NEEDS HUMAN' ? 'help' : '')
-    node.title = agent.name
-    node.setAttribute('aria-label', 'Message ' + agent.name)
+    node.title = displayName(agent.name)
+    node.setAttribute('aria-label', 'Message ' + node.title)
     node.append(avatar(agent.name))
     place(node, x, y)
   })
