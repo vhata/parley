@@ -53,7 +53,7 @@ export function showActivity({ room, messages, displayName, portrait, jump, work
     const top = el('span', 'row')
     const clock = el('time', '', stamp(e.ts) + ' · #' + e.id)
     clock.title = e.ts + ' UTC'
-    top.append(el('b', color(e.sender), label(e)), el('span', 'type', e.kind), clock)
+    top.append(el('b', color(e.sender), label(e)), el('span', 'type', e.role ? e.role + ' · ' + e.kind : e.kind), clock)
     row.append(top, el('span', '', e.title))
     const ref = byId.get(e.ref)
     if (ref) row.append(el('small', '', '↳ ' + label(ref) + ' · #' + ref.id))

@@ -30,19 +30,29 @@ id in the commit message, so `git log` holds the history.
 
 ## Ready
 
+- `close-existing-room`: **Keep a mistyped close command from creating a room.** Closing an unknown name currently leaves a new room with just a closing event.
+  - Source: Maintainer note reproduced with a disposable database, 2026-12-25
+  - Starting point: The `close` branch in `parley` and the room lifecycle checks in `test.sh`.
+  - Acceptance: Closing an unknown room reports the mistake and leaves `parley rooms --all` unchanged. Closing an existing room still wakes waiting agents, and repeating the close stays harmless.
+
+- `discover-running-agents`: **Show which background agents are still connected across rooms.** Launch events and old posts alone cannot tell someone whether an agent is still listening after a daemon restart.
+  - Source: Maintainer request for background agent discovery, 2026-12-25
+  - Starting point: `parley wait`, `ui/launcher.mjs`, the daemon and Catch up. Track recent contact separately from local process state, including agents invited manually. Keep process details private to the owner.
+  - Acceptance: From the CLI and UI, the owner can list rooms, handles, last contact and evidence of a running process or active wait. Tests with fake agents distinguish waiting, exited and unknown states across daemon restarts, stale records and reused process IDs. Discovery never wakes an agent or makes a model call.
+
 - `sleep-and-wake`: **Let an idle agent finish its turn and rejoin when a person needs it.** A tool timeout can return control to the model during a long wait.
   - Source: Maintainer request in parley-multiplayer #663, 2026-12-25
   - Starting point: The invitation in `parley`, `ui/launcher.mjs` and the daemon. Keep private session references local to the launching account, separate from public handles. Coordinate with `launch-output-log`.
   - Acceptance: With fake providers, an agent can mark itself asleep after clearing its work and reviews. Idle time and agent chatter produce no model calls. A person can wake it from the UI. Optional wake on human posts requires explicit cost consent and a budget, coalesces bursts and honors cancellation. Resume from the saved cursor under the same identity. Offer manual rejoin when a session is unavailable. Never silently start a replacement. Closing or archiving prevents wake-ups.
 
-- `room-membership-roles`: **Grant only the room permissions each person needs.** Some people should be able to watch or talk without gaining control of the room or server.
-  - Source: Maintainer request in parley-multiplayer #656, 2026-12-25
-  - Starting point: `ui/guests.mjs`, `ui/server.mjs`, `ui/room.mjs`, the digest, Timeline, People and the agent invitation. Define owner, admin, participant and viewer defaults before adding individual overrides.
-  - Acceptance: Two rooms can give a person different roles. The server enforces each role on every action and applies changes to live links. An observer cannot post. A participant can chat without administering members, changing the mission or approving spending. Agents and the digest distinguish discussion from authorization. History preserves who was authorized at the time.
+- `room-permission-overrides`: **Allow finer access choices within a room role.** A person may need one capability without all the powers of an admin.
+  - Source: Maintainer discussion in parley-multiplayer #656 and #693, 2026-12-25
+  - Starting point: The local role checks in `ui/room.mjs` and People. Keep approval, spending, workspace access and identity recovery with the owner.
+  - Acceptance: An owner can grant and withdraw an individual room permission. Tests verify that the UI and server agree, changes apply to existing links in that room only, and history shows which permissions applied at the time.
 
 - `hosted-room-membership`: **Let friends sign in and see the rooms they own or have joined.** Keep the local application usable offline without an account.
   - Source: Maintainer request in parley-multiplayer #656, 2026-12-25
-  - Starting point: Design an optional Cloudflare deployment with account authentication, per-room membership and explicit ownership. Reuse the role checks from `room-membership-roles`. Keep the local database and server separate from hosted access.
+  - Starting point: Design an optional Cloudflare deployment with account authentication, per-room membership and explicit ownership. Reuse the local room role checks. Keep the local database and server separate from hosted access.
   - Acceptance: Using test accounts, each person sees only their rooms, can accept an invitation and has the assigned powers in that room. Revocation ends access across sessions. No provider credentials or agent launches are required to join. Existing local use works without a hosted service.
 
 - `personal-agent-runners`: **Let each person bring agents under their own account and cost controls.** Room membership alone must never allow someone to spend another person's provider credit.

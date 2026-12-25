@@ -24,7 +24,7 @@ h1,.truncate,h2,#revision {white-space:nowrap;text-overflow:ellipsis;overflow:hi
 h2 {font-size:12px;font-weight:650;letter-spacing:1.4px;text-transform:uppercase;color:var(--sub)}
 aside header h2 {font-size:16px;color:var(--text);text-transform:none;letter-spacing:-.1px}
 .icon {width:18px;height:18px;flex:none;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-button,input,textarea {font:inherit;color:inherit}
+button,input,textarea,select {font:inherit;color:inherit}
 button {padding:7px;cursor:pointer;border:none;background:none;border-radius:7px;justify-content:center;color:var(--sub);transition:background .14s,color .14s}
 button:hover:not(:disabled),.choice {background:var(--soft);color:var(--text)}
 button:active:not(:disabled) {transform:translateY(1px)}
@@ -68,7 +68,7 @@ footer {padding:18px 20px;border-top:1px solid var(--line);gap:12px}
 .person button[aria-label^="Revoke"] {color:#ffaaa4}
 #createLink {margin-top:14px}
 #expired {grid-column:1/-1;align-self:center;text-align:center;padding:20px}
-body:not(.host) :is(#workspace,#new,#edit,#invite),body.scoped #new {display:none}
+body:not(.owner) :is(#workspace,#new,#invite) {display:none}
 .manage {margin-top:18px;border-top:1px solid var(--line);padding-top:14px;flex-wrap:wrap}
 .identity {min-width:0;flex:1}
 #rename {max-width:100%;color:var(--text);padding:3px 5px;margin-left:-5px}
@@ -129,10 +129,10 @@ code {font: .91em ui-monospace,monospace;color:#cbc7fd;background:#2a2c41}
 #dock {padding:10px var(--pad) 20px;position:relative}
 #latest {background:var(--sky);color:#131c2c;border-radius:30px;padding:5px 12px;font-size:12px;font-weight:600}
 #latest:not([hidden]) + small {display:none}
-#composer,input,textarea {border-radius:11px;background:var(--soft);border:1px solid #3a4253}
+#composer,input,textarea,select {border-radius:11px;background:var(--soft);border:1px solid #3a4253}
 #composer {padding:12px 12px 9px;box-shadow:0 6px 28px #0001}
 #composer:focus-within {border-color:#639a99}
-input,textarea {width:100%;padding:10px 12px;resize:vertical}
+input,textarea,select {width:100%;padding:10px 12px;resize:vertical}
 #message {background:none;display:block;min-height:34px;padding:2px 4px;border:0;outline:0;resize:none;font-size:15px}
 ::placeholder {color:#99a6bb}
 #send {margin-left:auto;padding:8px 13px}
@@ -291,7 +291,7 @@ dialog::backdrop,#shade {background:#050910ab;backdrop-filter:blur(3px)}
   #mission {margin-top:10px;padding:10px 12px}
   #mission .row {gap:7px}
   #goal,.body {font-size:14px}
-  #message,input,textarea {font-size:16px}
+  #message,input,textarea,select {font-size:16px}
   .reply {padding:6px}
   article {grid-template-columns:33px minmax(0,1fr);gap:9px}
   .avatar {width:33px;height:33px}
