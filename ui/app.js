@@ -363,6 +363,7 @@ $('timeline').onclick = () => showActivity({ room, messages, displayName, portra
 
 $('catchup').onclick = () => {
   const report = digest(messages)
+  const shared = report.people.length > 1
   const items = []
   function link(id, title, detail) {
     const row = button('', () => { $('modal').close(); jump(id) }, 'milestone')
@@ -379,7 +380,8 @@ $('catchup').onclick = () => {
   }
   if (report.decisions.length) items.push(el('h2', '', 'Decisions'))
   for (const d of report.decisions.slice().reverse()) {
-    link(d.id, d.title || 'Untitled decision', `${d.state} · ${d.agree.length} agree · ${d.object.length} opposed · ${d.needed} required` +
+    const state = shared && d.state === 'awaiting human' ? 'awaiting host' : d.state
+    link(d.id, d.title || 'Untitled decision', `${state} · ${d.agree.length} agree · ${d.object.length} opposed · ${d.needed} required` +
       (d.state === 'awaiting human' && host() ? ` · Post APPROVE #${d.id} or DECLINE #${d.id}` : '') +
       (d.state === 'open' && d.owed.length ? ' · waiting for ' + d.owed.map(displayName).join(', ') : ''))
   }
@@ -392,7 +394,7 @@ $('catchup').onclick = () => {
   items.push(el('h2', '', 'Milestones'))
   if (!report.milestones.length) items.push(el('p', '', 'No milestones yet.'))
   for (const m of report.milestones.slice().reverse()) {
-    link(m.id, describe({ ...m, who: displayName(m.who) }), time(m.ts).toLocaleString())
+    link(m.id, describe({ ...m, who: displayName(m.who) }, shared), time(m.ts).toLocaleString())
   }
   const save = button('Download Markdown', () => {
     const a = el('a')
