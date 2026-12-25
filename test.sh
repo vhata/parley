@@ -124,6 +124,7 @@ history="$("$cli" read "$room")"
 grep -Fq 'Do you both agree?' <<< "$history"
 prompt="$("$cli" prompt demo)"
 for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOSED' \
+  'ROOM ARCHIVED' 'ROOM REOPENED' 'Only the human may close, archive or reopen' \
   'parley mission demo' 'MISSION by' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
   'STATUS: NEEDS HUMAN |' 'STATUS: RESOLVED #N' 'PROPOSAL | short title' \
   'DECISION | short title' 'HUMAN DECISION | short title' 'AGREE #N' 'OBJECT #N' \
@@ -183,6 +184,62 @@ if grep -Fq 'MISSION by' "$scratch/after"; then
   echo 'A closed wait replayed the mission.' >&2
   exit 1
 fi
+
+# Existing closures stay visible until archived. Only reserved events count.
+expect_failure "$cli" rooms --unknown
+expect_failure "$cli" rooms --all extra
+expect_failure "$cli" archive missing
+expect_failure "$cli" reopen missing
+[[ "$("$cli" latest missing)" = 0 ]]
+"$cli" post demo human 'ROOM ARCHIVED'
+expect_failure "$cli" archive demo
+expect_failure "$cli" reopen demo
+expect_failure "$cli" archive "$plan" extra
+expect_failure "$cli" reopen "$plan" extra
+list="$("$cli" rooms)"
+grep -Eq "demo +open +3 " <<< "$list"
+grep -Eq "$plan +closed +4 " <<< "$list"
+[[ -z "$("$cli" rooms --archived)" ]]
+"$cli" archive "$plan"
+archived="$("$cli" latest "$plan")"
+"$cli" close "$plan"
+expect_failure "$cli" archive "$plan"
+expect_failure "$cli" post "$plan" human 'Too late'
+expect_failure "$cli" mission "$plan" human <<< 'Too late'
+[[ "$("$cli" latest "$plan")" = "$archived" ]]
+[[ "$("$cli" rooms)" != *"$plan"* ]]
+list="$("$cli" rooms --archived)"
+grep -Eq "$plan +archived +5 " <<< "$list"
+[[ "$list" != *demo* && "$list" != *elsewhere* ]]
+list="$("$cli" rooms --all)"
+grep -Eq "$plan +archived +5 " <<< "$list"
+grep -Eq 'elsewhere +closed ' <<< "$list"
+grep -Eq 'demo +open ' <<< "$list"
+grep -Fq 'ROOM ARCHIVED' <<< "$("$cli" read "$plan")"
+"$cli" wait "$plan" "$archived" > "$scratch/archived" &
+await_output "$!" "$scratch/archived" 'ROOM CLOSED'
+
+# Reopening preserves history and the mission. A waiter must block again.
+"$cli" reopen "$plan"
+grep -Eq "$plan +open " <<< "$("$cli" rooms)"
+[[ -z "$("$cli" rooms --archived)" ]]
+grep -Fq 'ROOM REOPENED' <<< "$("$cli" read "$plan" "$archived")"
+[[ "$("$cli" mission "$plan" | tail -n +2)" = 'Second mission' ]]
+"$cli" wait "$plan" "$("$cli" latest "$plan")" > "$scratch/reopened" &
+resumed=$!
+sleep 0.3
+kill -0 "$resumed"
+"$cli" post "$plan" human 'One more question'
+await_output "$resumed" "$scratch/reopened" 'One more question'
+[[ "$(cat "$scratch/reopened")" != *'ROOM CLOSED'* ]]
+"$cli" mission "$plan" human <<< 'Third mission'
+"$cli" close "$plan"
+"$cli" wait "$plan" "$("$cli" latest "$plan")" > "$scratch/reclosed" &
+await_output "$!" "$scratch/reclosed" 'ROOM CLOSED'
+[[ "$(grep -c 'ROOM CLOSED' "$scratch/reclosed")" = 1 ]]
+"$cli" reopen "$plan"
+"$cli" post "$plan" human 'Back again'
+grep -Fq 'Third mission' <<< "$("$cli" mission "$plan")"
 
 # The interface starts from the real checkout, even through the ~/bin link.
 real="$(cd -P . && pwd)"

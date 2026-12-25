@@ -210,3 +210,9 @@ test('every kind of milestone is described raw and escaped once in the export', 
   assert.doesNotMatch(text, /amp;amp|\\\\/)
   assert.equal(text.split('Review \\#1 &amp; \\#2 \\<b\\>').length - 1, text.split('Review').length - 1)
 })
+
+test('closing, archiving and reopening a room are each a milestone', () => {
+  const data = digest(log(hello('A'), ['@parley', 'ROOM CLOSED'], ['@parley', 'ROOM ARCHIVED'], ['@parley', 'ROOM REOPENED']))
+  assert.deepEqual(data.milestones.map(m => [m.kind, describe(m)]),
+    [['joined', 'A joined'], ['closed', 'ROOM CLOSED'], ['closed', 'ROOM ARCHIVED'], ['event', 'ROOM REOPENED']])
+})

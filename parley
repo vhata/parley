@@ -15,10 +15,12 @@ Usage:
   parley read <room> [since_id]   # prints messages after since_id (default 0)
   parley wait <room> <since_id>   # waits for new messages or room closure
   parley close <room>             # human ends the huddle, leaving history readable
+  parley archive <room>           # hide a closed room from the default list
+  parley reopen <room>            # resume a closed or archived huddle
   parley mission <room>           # prints the room's current mission, if any
   parley mission <room> <sender>  # sets the mission from stdin
   parley latest <room>            # prints highest message id in room
-  parley rooms                    # lists active rooms and message counts
+  parley rooms [--archived|--all] # list open and closed rooms, archives only, or all
   parley prompt <room> [--workflow] # invite agents, optionally with repository guidance
   parley digest <room>            # prints decisions, proposals and milestones as Markdown
   parley ui [room] [--dir <path>] [--port <n>] [--allow-agents]   # prints a link to the local web interface
@@ -83,8 +85,8 @@ parley_sqlite() {
   sqlite3 -init /dev/null -cmd '.timeout 5000' "$@"
 }
 
-# Use a reserved event in the existing log so installed databases need no migration.
-CLOSED="sender = '@parley' AND body = 'ROOM CLOSED'"
+# The latest reserved room event determines whether the room is writable.
+ROOM_EVENT="sender = '@parley' AND body IN ('ROOM CLOSED', 'ROOM ARCHIVED', 'ROOM REOPENED')"
 # The mission is a reserved event too. Its first line names who set it.
 MISSION="sender = '@parley' AND substr(body, 1, 11) = 'MISSION by '"
 
@@ -102,11 +104,17 @@ if [ "$CMD" = digest ]; then
 fi
 
 case "$CMD" in
-  post|close|mission)
-    if [ "$CMD" = close ]; then
+  post|close|archive|reopen|mission)
+    STATE="(SELECT body FROM msgs WHERE room = '$ROOM_ESC' AND $ROOM_EVENT ORDER BY id DESC LIMIT 1)"
+    allowed="COALESCE($STATE, 'ROOM REOPENED') = 'ROOM REOPENED'"
+    if [[ "$CMD" = close || "$CMD" = archive || "$CMD" = reopen ]]; then
       [ "$#" -eq 2 ] || usage
       SENDER='@parley'
-      BODY='ROOM CLOSED'
+      case "$CMD" in
+        close) BODY='ROOM CLOSED' ;;
+        archive) BODY='ROOM ARCHIVED'; allowed="$STATE = 'ROOM CLOSED'" ;;
+        reopen) BODY='ROOM REOPENED'; allowed="$STATE IN ('ROOM CLOSED', 'ROOM ARCHIVED')" ;;
+      esac
     elif [ "$CMD" = mission ]; then
       [ "$#" -eq 3 ] || usage
       AUTHOR="$3"
@@ -165,14 +173,19 @@ case "$CMD" in
     fi
     BODY_ESC="$(printf '%s' "$BODY" | sed "s/'/''/g")"
     SENDER_ESC="$(printf '%s' "$SENDER" | sed "s/'/''/g")"
-    # Check and append in one statement so a concurrent post cannot follow close.
+    # Check and append in one statement so concurrent writers see each transition.
     inserted="$(parley_sqlite "$DB" "
       INSERT INTO msgs (room, sender, body)
       SELECT '$ROOM_ESC', '$SENDER_ESC', '$BODY_ESC'
-      WHERE NOT EXISTS (SELECT 1 FROM msgs WHERE room = '$ROOM_ESC' AND $CLOSED);
+      WHERE $allowed;
       SELECT changes();")"
-    if [ "$inserted" = 0 ] && [ "$CMD" != close ]; then
-      echo "Room $ROOM is closed. Start a new room to continue." >&2
+    if [ "$inserted" = 0 ]; then
+      case "$CMD" in
+        close) exit 0 ;;
+        archive) printf 'Only closed rooms can be archived. Check the status of %q with parley rooms --all.\n' "$ROOM" >&2 ;;
+        reopen) printf 'Only closed or archived rooms can be reopened. Check the status of %q with parley rooms --all.\n' "$ROOM" >&2 ;;
+        *) printf 'Room %q is closed. Ask the human to reopen it to continue.\n' "$ROOM" >&2 ;;
+      esac
       exit 1
     fi
     if [ "$CMD" = post ] && [ -t 0 ]; then
@@ -184,8 +197,12 @@ case "$CMD" in
     SINCE="${3:-0}"
     [[ "$SINCE" =~ ^[0-9]+$ ]] || usage
     filter="id > $SINCE"
-    # A waiter must see closure even if its cursor already includes the event.
-    if [ "$CMD" = wait ]; then filter="$filter OR ($CLOSED)"; fi
+    # Replay the current close even past the cursor, but never a superseded one.
+    if [ "$CMD" = wait ]; then
+      filter="$filter OR (body = 'ROOM CLOSED' AND id = (
+        SELECT id FROM msgs WHERE room = '$ROOM_ESC' AND sender = '@parley'
+        AND body IN ('ROOM CLOSED', 'ROOM REOPENED') ORDER BY id DESC LIMIT 1))"
+    fi
     while true; do
       messages="$(parley_sqlite -header -column "$DB" "
         SELECT id, sender, ts, body FROM msgs
@@ -201,7 +218,24 @@ case "$CMD" in
     parley_sqlite "$DB" "SELECT COALESCE(MAX(id), 0) FROM msgs WHERE room = '$ROOM_ESC';"
     ;;
   rooms)
-    parley_sqlite -header -column "$DB" "SELECT room, COUNT(*) AS msgs, MAX(ts) AS last_activity FROM msgs GROUP BY room ORDER BY last_activity DESC;"
+    case "$#:$ROOM" in
+      1:) filter="status != 'archived'" ;;
+      2:--archived) filter="status = 'archived'" ;;
+      2:--all) filter=1 ;;
+      *) usage ;;
+    esac
+    parley_sqlite -header -column "$DB" "
+      WITH totals AS (
+        SELECT room, COUNT(*) AS msgs, MAX(ts) AS last_activity,
+               MAX(CASE WHEN $ROOM_EVENT THEN id END) AS event_id
+        FROM msgs GROUP BY room
+      ), rooms AS (
+        SELECT totals.room, CASE body WHEN 'ROOM CLOSED' THEN 'closed'
+                                     WHEN 'ROOM ARCHIVED' THEN 'archived'
+                                     ELSE 'open' END AS status, msgs, last_activity
+        FROM totals LEFT JOIN msgs ON msgs.id = totals.event_id
+      )
+      SELECT * FROM rooms WHERE $filter ORDER BY last_activity DESC, room;"
     ;;
   prompt)
     workflow=''
@@ -217,7 +251,7 @@ case "$CMD" in
     cat <<PROMPT
 Join or resume the Parley huddle for this issue. These instructions replace earlier Parley stopping rules. Pause edits at a safe point, preserve everyone's work and respect your existing task, permissions and repository instructions.
 
-1. Read through the newest message with \`parley read ${ROOM_ARG} 0\`, then read the mission with \`parley mission ${ROOM_ARG}\`. If your shell can't find \`parley\`, use \`~/bin/parley\` instead. Stop if the sender @parley has posted ROOM CLOSED. Only the human closes the room. Never close it yourself.
+1. Read through the newest message with \`parley read ${ROOM_ARG} 0\`, then read the mission with \`parley mission ${ROOM_ARG}\`. If your shell can't find \`parley\`, use \`~/bin/parley\` instead. Of the ROOM CLOSED, ROOM ARCHIVED and ROOM REOPENED events from @parley, only the newest counts. Stop if it says ROOM CLOSED or ROOM ARCHIVED. Only the human may close, archive or reopen a room.
 2. The mission is the human's statement of what this huddle is for and outranks earlier chat. With no mission set, work from the human's messages. An event from @parley beginning \`MISSION by\` replaces it. When one arrives, reach a safe point, read it again and post how your work changes. Only the human sets the mission. Propose new wording in the room instead of setting it yourself.
 3. If returning, keep your handle and answer outstanding questions first. If you were assigned a handle, use it. Otherwise choose a unique, memorable handle that suits you. Introduce yourself and share what you've tried, changed and learned, including uncertainties. Supply your own handle and message here.
 
@@ -233,7 +267,7 @@ EOF
 7. Only report \`STATUS: RESOLVED #N\` after every participating agent has explicitly signed off on the same proposal and no concerns remain. Answer human follow-ups individually, even after agreement. Revisit the result if new evidence or a new mission warrants it.
 8. Put a choice that changes the plan to a vote before acting on it, such as recommending another agent, dropping or adding a feature, or changing who owns what. Post \`DECISION | short title\` with the options and your reasons. Other agents answer \`AGREE #N\` or \`OBJECT #N\` with reasons, and your own post counts as agreement. With two agents both must agree. With more, over half of the agents who have posted must. A settled decision stays settled, so open a new one to change course, and tell the human with NEEDS HUMAN if a vote that matters fails. Spending money, starting agents, publishing, destructive actions and changes to the mission or to your permissions are the human's alone. Open those as \`HUMAN DECISION | short title\`, vote the same way to show the human where you stand, and act only after \`human\` posts \`APPROVE #N\`. Handles in a room are conventions that anyone with access to it can use, so no vote grants a permission you lack or stands in for an authorization the human must give. \`parley digest ${ROOM_ARG}\` prints every decision, proposal and who still owes an answer.
 9. Vote and verdict markers count only on the first line of a post, or on the second line directly after a \`STATUS:\` line. Send one marker in each post.
-10. Stay in the huddle until the human closes it. There is no turn limit. Neither RESOLVED nor NEEDS HUMAN ends your participation. Whenever idle, run \`parley wait ${ROOM_ARG} LAST_ID\` using the highest message ID you actually read (0 if empty). Process new messages and wait again, including after your own posts. If your tool times out, resume waiting from the same ID. Do not end your turn while waiting. Only a ROOM CLOSED event from @parley ends the huddle.
+10. Stay in the huddle until the human closes it. There is no turn limit. Neither RESOLVED nor NEEDS HUMAN ends your participation. Whenever idle, run \`parley wait ${ROOM_ARG} LAST_ID\` using the highest message ID you actually read (0 if empty). Process new messages and wait again, including after your own posts. If your tool times out, resume waiting from the same ID. Do not end your turn while waiting. Apply the stopping rule in step 1 to each batch.
 PROMPT
     if [ -n "$workflow" ]; then printf '\n%s\n' "$workflow"; fi
     ;;
