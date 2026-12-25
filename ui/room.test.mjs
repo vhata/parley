@@ -67,7 +67,7 @@ test('the owner can answer a human request while agents vote only from an up-to-
   const post = db.prepare('INSERT INTO msgs(room, sender, body) VALUES (?, ?, ?)')
   post.run(room, 'Wren', 'Here')
   const ask = () => post.run(room, 'Pip', 'HUMAN DECISION | Publish?').lastInsertRowid
-  const data = { room, id: ask(), choice: 'APPROVE', reason: 'voting' }
+  const data = { room, id: ask(), choice: 'APPROVE', reason: 'voting', votes: { agree: ['Pip'], object: [] } }
   assert.throws(() => client.decide(data, client.invite(room)), { status: 403 })
   assert.throws(() => client.decide({ ...data, reason: 'stalled' }), { status: 409 })
   client.decide(data)
@@ -75,7 +75,15 @@ test('the owner can answer a human request while agents vote only from an up-to-
   const id = ask()
   post.run(room, 'Wren', 'AGREE #' + id)
   assert.throws(() => client.decide({ ...data, id }), { status: 409 })
-  client.decide({ ...data, id, reason: 'awaiting human' })
+  client.decide({ ...data, id, reason: 'awaiting human', votes: { agree: ['Wren', 'Pip'], object: [] } })
+
+  // With three agents a new objection can leave voting open. An owner
+  // who saw no opposition needs to see the change before deciding.
+  post.run(room, 'Finch', 'Here')
+  const disputed = { ...data, id: ask() }
+  post.run(room, 'Wren', 'OBJECT #' + disputed.id)
+  assert.throws(() => client.decide(disputed), { status: 409 })
+  client.decide({ ...disputed, votes: { agree: ['Pip'], object: ['Wren'] } })
 })
 
 test('quick feedback follows the current proposal and leaves ordinary replies available', t => {

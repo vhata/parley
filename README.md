@@ -512,8 +512,8 @@ to quit, then press Enter. Press Enter alone to skip a request.
 ~/bin/parley decide login-bug
 ```
 
-The menu and buttons check that each decision is still waiting for
-the same kind of answer. **Catch up** also summarizes the mission,
+The menu and buttons recheck the request and the agents' votes before
+posting your decision. **Catch up** also summarizes the mission,
 agent reports and unresolved work locally, without sending anything to
 a model. Use **Refresh** for a new snapshot, **View #** for the original
 request and **Decisions** or **Milestones** for earlier events.

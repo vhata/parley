@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
 import { digest, markerOf } from './decisions.mjs'
 import { icons, renameOf, statusOf } from './view.js'
 
@@ -241,7 +242,7 @@ export function openRooms(path) {
       return { rooms, room, messages: messages.all(room, after, 200) }
     },
     allMessages,
-    decide({ room, id, choice, reason }, guest) {
+    decide({ room, id, choice, reason, votes }, guest) {
       if (!Number.isSafeInteger(id) || id <= 0 || !['APPROVE', 'DECLINE'].includes(choice))
         throw new InputError('Choose a decision to approve or decline.')
       return write(room, guest, [], actor => {
@@ -251,6 +252,8 @@ export function openRooms(path) {
         // Older clients never showed requests while agents were still voting.
         if (!item || (reason !== item.reason && (reason !== undefined || item.reason === 'voting')))
           throw new InputError('This decision is no longer pending. Open Catch up again.', 409)
+        if ((item.reason === 'voting' || votes !== undefined) && !isDeepStrictEqual(votes, item.votes))
+          throw new InputError('Agent votes changed. Review the latest votes before deciding.', 409)
         const result = append.run(room, actor, choice + ' #' + id, room)
         if (!result.changes) throw new InputError('This room is closed.', 409)
         return { id: result.lastInsertRowid }

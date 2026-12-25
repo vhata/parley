@@ -33,7 +33,7 @@ async function review(rooms, room) {
         if (key === 'q') return
         if (!key) break
         if (key !== 'a' && key !== 'd') continue
-        rooms.decide({ room, id, reason, choice: key === 'a' ? 'APPROVE' : 'DECLINE' })
+        rooms.decide({ room, id, reason, votes, choice: key === 'a' ? 'APPROVE' : 'DECLINE' })
         console.log(`${key === 'a' ? 'Approved' : 'Declined'} #${id}.`)
         break
       }

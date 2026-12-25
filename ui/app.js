@@ -439,7 +439,7 @@ function responseButtons(item, decision, done = notify) {
       let feedback
       try {
         const result = decision
-          ? await api('/decide', { room: target, id: item.id, reason: item.reason, choice })
+          ? await api('/decide', { room: target, id: item.id, reason: item.reason, votes: item.votes, choice })
           : await api('/post', { room: target, type: 'message', proposal: item.id, body: withReply(choice, parent) })
         const action = decision ? (choice === 'APPROVE' ? 'Approved' : 'Declined') : 'Replied to'
         feedback = action + ' #' + item.id + ' · Posted as #' + result.id
@@ -832,9 +832,10 @@ function updateResponses() {
     const column = $('m' + id)?.lastElementChild
     if (!column) return // Filtered out by search.
     const previous = column.querySelector('.response')
-    if (previous?.dataset.status === status && previous.firstChild.textContent === label) return
+    const key = JSON.stringify([label, status, action?.votes])
+    if (previous?.dataset.key === key) return
     const box = el('div', 'response')
-    box.dataset.status = status
+    box.dataset.key = key
     box.append(el('strong', '', label), el('small', '', status))
     if (action) box.append(responseButtons(action, pending.has(id)))
     if (previous) previous.replaceWith(box)
