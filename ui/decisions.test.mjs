@@ -564,3 +564,15 @@ test('a closed room reports what was left unsettled and asks for nothing', () =>
   assert.equal(digest(log(...rows, ['@parley', 'ROOM CLOSED'], ['@parley', 'ROOM REOPENED'])).summary.at(-1),
     'Decision #1, “Pay”, needs your answer.')
 })
+
+test('a long mission is cut at the end of a sentence, or else of a word', () => {
+  const first = text => digest(log(['@parley', 'MISSION by human\n' + text])).summary[0]
+  const lead = 'First, make it easy to see who did what in a huddle. Build an interactive timeline with a lane for each participant.'
+  assert.equal(first(lead + ' Show work, handoffs, reviews, decisions and approvals.'), 'Mission: ' + lead + ' …')
+  assert.equal(first('Short one'), 'Mission: Short one.')
+  assert.equal(first('word '.repeat(60)), 'Mission: ' + 'word '.repeat(26) + 'word…')
+  // One unbroken run has no boundary to stop at.
+  assert.equal(first('x'.repeat(300)), 'Mission: ' + 'x'.repeat(139) + '…')
+  // Initials and version numbers are not sentence ends worth stopping at early.
+  assert.equal(first('Ship v2.1 of the importer today'), 'Mission: Ship v2.1 of the importer today.')
+})
