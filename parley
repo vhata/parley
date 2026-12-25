@@ -189,16 +189,13 @@ case "$CMD" in
       echo "Message too long at $bytes bytes. The limit is 65536 bytes. Split it into smaller messages. Nothing posted." >&2
       exit 1
     fi
-    BODY_ESC="$(printf '%s' "$BODY" | LC_ALL=C sed "s/'/''/g")"
     SENDER_ESC="$(printf '%s' "$SENDER" | LC_ALL=C sed "s/'/''/g")"
+    # The SQLite shell reads a statement by line and drops a carriage return
+    # before a line feed, and Linux caps one argument at 128 KiB. Hex on
+    # standard input keeps every byte and needs no quoting.
+    BODY_HEX="$(printf '%s' "$BODY" | LC_ALL=C od -An -v -tx1 | LC_ALL=C tr -d '[:space:]')"
     # Check and append in one statement so concurrent writers see each transition.
-    # A long statement goes in on standard input: Linux caps one argument
-    # at 128 KiB, which a message full of quotes would pass once doubled.
-    inserted="$(printf '%s\n' "
-      INSERT INTO msgs (room, sender, body)
-      SELECT '$ROOM_ESC', '$SENDER_ESC', '$BODY_ESC'
-      WHERE $allowed;
-      SELECT changes();" | parley_sqlite "$DB")"
+    inserted="$(printf '%s\n' "INSERT INTO msgs (room, sender, body) SELECT '$ROOM_ESC', '$SENDER_ESC', CAST(X'$BODY_HEX' AS TEXT) WHERE $allowed; SELECT changes();" | parley_sqlite "$DB")"
     if [ "$inserted" = 0 ]; then
       case "$CMD" in
         close) exit 0 ;;

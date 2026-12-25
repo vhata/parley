@@ -358,7 +358,10 @@ head -c 32768 /dev/zero | tr '\0' a | LC_ALL=C sed "s/a/$e/g" > "$scratch/wide"
 "$cli" post wide agent < "$scratch/wide"
 { cat "$scratch/wide"; printf x; } | expect_failure "$cli" post wide agent
 head -c 65536 /dev/zero | tr '\0' "'" | "$cli" post quoted agent
-[[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" "SELECT room, length(body), length(CAST(body AS BLOB)) FROM msgs WHERE room IN ('wide', 'quoted') ORDER BY room")" = $'quoted|65536|65536\nwide|32768|65536' ]]
+[[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" "SELECT room, typeof(body), length(body), length(CAST(body AS BLOB)) FROM msgs WHERE room IN ('wide', 'quoted') ORDER BY room")" = $'quoted|text|65536|65536\nwide|text|32768|65536' ]]
+# Carriage returns arrive as written, alone or before a line feed.
+printf 'a\r\nb\rc\r\n\r\nd' | "$cli" post returns agent
+[[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" "SELECT hex(body) FROM msgs WHERE room = 'returns'")" = 610D0A620D630D0A0D0A64 ]]
 # Text that the SQLite shell would act on at the start of a line stays text.
 printf 'first\n.shell touch %s/pwned\ngo\n/\n;\n.quit\nlast' "$scratch" | "$cli" post shell agent
 [[ ! -e "$scratch/pwned" ]]

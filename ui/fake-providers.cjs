@@ -9,7 +9,7 @@ module.exports = function fakeProviders(env) {
   // directory so a broken stub can never fall through to a real provider.
   const bin = join(env.HOME, 'bin')
   assert.ok(isAbsolute(bin) && !bin.includes(delimiter))
-  for (const tool of ['bash', 'cat', 'dirname', 'git', 'readlink', 'sed', 'sqlite3']) {
+  for (const tool of ['bash', 'cat', 'dirname', 'git', 'od', 'readlink', 'sed', 'sqlite3', 'tr']) {
     const path = execFileSync('/bin/sh', ['-c', 'command -v "$1"', 'sh', tool], { env, encoding: 'utf8' }).trimEnd()
     assert.ok(isAbsolute(path), 'Expected absolute executable path for ' + tool)
     symlinkSync(path, join(bin, tool))

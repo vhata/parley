@@ -10,7 +10,8 @@ set the mission and watch the repository change alongside the discussion.
 
 ## Set up once
 
-You need Bash and the `sqlite3` command. Both agents need shell access
+You need Bash, the `sqlite3` command and standard Unix tools including
+`od` and `tr`. Both agents need shell access
 and permission to run Parley and write to the same local database directory.
 The simplest setup is two sessions under the same user account on one
 machine.
