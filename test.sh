@@ -427,6 +427,86 @@ POST
   [[ "$("$cli" digest 'no such room')" = $'# Huddle digest: no such room\n\nNo messages yet.' ]]
   expect_failure "$cli" digest
   expect_failure "$cli" digest "$votes" extra
+  # The owner can answer pending decisions without typing any chat syntax.
+  "$cli" post choices Ada $'HUMAN DECISION | Publish\nRelease only the client.\033[2J'
+  publish="$("$cli" latest choices)"
+  "$cli" post choices Ada 'DECISION | Change strategy'
+  strategy="$("$cli" latest choices)"
+  "$cli" post choices Ada 'HUMAN DECISION | Buy credits'
+  "$cli" post choices Ada 'HUMAN DECISION | Add another agent'
+  before="$("$cli" latest choices)"
+  expect_failure "$cli" decide
+  expect_failure "$cli" decide choices extra
+  if "$cli" decide choices <<< a > "$scratch/out" 2> "$scratch/err"; then exit 1; fi
+  grep -Fq 'interactive terminal' "$scratch/err"
+  [[ "$("$cli" latest choices)" = "$before" ]]
+  if command -v expect >/dev/null; then
+    expect <<'TCL'
+set timeout 5
+proc check_text {text} {
+  expect {
+    -exact $text {return}
+    timeout {exit 1}
+    eof {exit 1}
+  }
+}
+proc finish {status} {
+  expect {
+    eof {if {[lindex [wait] 3] != $status} {exit 1}}
+    timeout {exit 1}
+  }
+}
+spawn -noecho ./parley decide choices
+check_text "Publish"
+check_text {Release only the client.\u001b[2J}
+check_text "Agree: Ada"
+check_text "quit: "
+send -- "anything\r"
+check_text "quit: "
+send -- "a\r"
+check_text "Approved"
+check_text "Change strategy"
+check_text "quit: "
+send -- "d\r"
+check_text "Declined"
+check_text "Buy credits"
+check_text "quit: "
+send -- "\r"
+check_text "Add another agent"
+check_text "quit: "
+send -- "q\r"
+finish 0
+spawn -noecho ./parley decide choices
+check_text "Buy credits"
+check_text "quit: "
+set menu $spawn_id
+spawn -noecho ./parley mission choices human
+send -- "A different mission\r\004"
+finish 0
+spawn -noecho ./parley post choices Ada "HUMAN DECISION | Publish something else"
+finish 0
+set spawn_id $menu
+send -- "a\r"
+check_text "no longer pending"
+finish 1
+spawn -noecho ./parley decide choices
+check_text "Publish something else"
+check_text "quit: "
+send -- "\004"
+finish 0
+spawn -noecho ./parley close choices
+finish 0
+spawn -noecho ./parley decide choices
+check_text "closed"
+finish 0
+spawn -noecho ./parley decide empty-room
+check_text "No pending decisions"
+finish 0
+TCL
+    [[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" \
+      "SELECT body FROM msgs WHERE room = 'choices' AND sender = 'human' ORDER BY id;")" = "APPROVE #$publish
+DECLINE #$strategy" ]]
+  fi
 fi
 mkdir "$scratch/tools" "$scratch/bare"
 for tool in bash env sqlite3 sed dirname readlink cat; do

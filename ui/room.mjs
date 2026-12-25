@@ -86,6 +86,7 @@ export function openRooms(path) {
     FROM rooms ORDER BY latest DESC`)
   const messages = db.prepare(`SELECT id, sender, body, ts FROM msgs
     WHERE room = ? AND id > ? ORDER BY id LIMIT ?`)
+  const allMessages = room => messages.all(validateRoom(room), 0, -1)
   const version = db.prepare(`SELECT coalesce(max(id), 0) AS id FROM msgs
     WHERE room = ? AND ${mission}`)
   const history = db.prepare(`SELECT sender, CASE WHEN sender = '@parley' THEN body END AS event
@@ -239,14 +240,16 @@ export function openRooms(path) {
       room = validateRoom(room ?? defaultRoom(rooms))
       return { rooms, room, messages: messages.all(room, after, 200) }
     },
-    decide({ room, id, choice }, guest) {
+    allMessages,
+    decide({ room, id, choice, reason }, guest) {
       if (!Number.isSafeInteger(id) || id <= 0 || !['APPROVE', 'DECLINE'].includes(choice))
         throw new InputError('Choose a decision to approve or decline.')
       return write(room, guest, [], actor => {
         // Replay every page while holding the write lock. A vote, a new
         // mission or another click may have retired the displayed request.
-        const report = digest(messages.all(room, 0, -1))
-        if (!report.pending.some(item => item.id === id))
+        const item = digest(allMessages(room)).pending.find(item => item.id === id)
+        // Older clients never showed requests while agents were still voting.
+        if (!item || (reason !== item.reason && (reason !== undefined || item.reason === 'voting')))
           throw new InputError('This decision is no longer pending. Open Catch up again.', 409)
         const result = append.run(room, actor, choice + ' #' + id, room)
         if (!result.changes) throw new InputError('This room is closed.', 409)

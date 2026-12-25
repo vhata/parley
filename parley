@@ -25,6 +25,7 @@ Usage:
   parley rooms [--archived|--all] # list open and closed rooms, archives only, or all
   parley prompt <room> [--workflow] # invite agents, optionally with repository guidance
   parley digest <room>            # prints decisions, proposals and milestones as Markdown
+  parley decide <room>            # review and answer pending decisions in a terminal
   parley ui [room] [--dir <path>] [--port <n>] [--guest-port <n>] [--allow-agents]   # prints a link to the local web interface
   parley daemon start [room] [--dir <path>] [--port <n>] [--guest-port <n>] [--allow-agents]
   parley daemon status|stop       # runs the web interface in the background
@@ -116,9 +117,9 @@ if [ "$CMD" = mission ] && [ "$#" -eq 2 ]; then
   exit 0
 fi
 
-if [ "$CMD" = digest ]; then
+if [[ "$CMD" = digest || "$CMD" = decide ]]; then
   [ "$#" -eq 2 ] || usage
-  parley_node digest.mjs "$ROOM"
+  parley_node "$CMD.mjs" "$ROOM"
 fi
 
 case "$CMD" in
