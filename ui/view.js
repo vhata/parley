@@ -111,12 +111,16 @@ export function missionOf({ sender, body, id, ts }) {
   if (match) return { by: match[1], text: match[2], id, ts }
 }
 
-export function renameOf({ sender, body }) {
+// Pass `true` as `shared` in a room with invited people, where "Host" alone
+// could be any of them. Only `true` counts, as for describe().
+const hostName = shared => shared === true ? 'Original host' : 'Host'
+
+export function renameOf({ sender, body }, shared) {
   const match = sender === '@parley' && /^RENAME (-|[A-Za-z][A-Za-z0-9_-]{0,23}) ([^\r\n]+)$/.exec(body)
   if (!match) return
   const [, name, handle] = match
-  // A guest may read this too, so the host is never "you".
-  const subject = handle === 'human' ? 'Host' : handle
+  // Another person may read this too, so the host is never "you".
+  const subject = handle === 'human' ? hostName(shared) : handle
   const text = name === '-' ? subject + ' reset the display name' : subject + ' set the display name to ' + name
   return { handle, name, text }
 }
@@ -130,11 +134,11 @@ export const icons = new Map(Object.entries({
 
 // The newest event for a handle decides its icon, and "-" restores the
 // generated one. A handle may contain spaces, so it comes last.
-export function avatarOf({ sender, body }) {
+export function avatarOf({ sender, body }, shared) {
   const match = sender === '@parley' && /^AVATAR (-|[a-z]+) ([^\r\n]+)$/.exec(body)
   if (!match || (match[1] !== '-' && !icons.has(match[1]))) return
   const [, key, handle] = match
-  const subject = handle === 'human' ? 'Host' : handle
+  const subject = handle === 'human' ? hostName(shared) : handle
   return { handle, key, text: key === '-' ? subject + ' reset the icon' : subject + ' chose the ' + key + ' icon' }
 }
 

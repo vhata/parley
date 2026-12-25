@@ -390,3 +390,12 @@ test('a room with no invited people keeps the words it always had, and a shared 
   assert.doesNotMatch(shared.replaceAll('Can you tell the human?', '').replace('People: human,', '')
     .replace('human declined', ''), /\byou\b|\byour\b|human/i)
 })
+
+test('profile events name the original host wherever the room has invited people', () => {
+  const rows = [['@parley', 'RENAME Jo human'], ['@parley', 'AVATAR owl human'], hello('Pip')]
+  assert.deepEqual(digest(log(...rows)).milestones.map(describe).slice(0, 2),
+    ['Host set the display name to Jo', 'Host chose the owl icon'])
+  // The invitation comes later in the log and still decides the wording.
+  assert.deepEqual(digest(log(...rows, ['@parley', 'GUEST INVITED Guest1'])).milestones.map(describe).slice(0, 2),
+    ['Original host set the display name to Jo', 'Original host chose the owl icon'])
+})

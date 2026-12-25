@@ -1,4 +1,4 @@
-import { avatarOf, guestOf, missionOf, renameOf, replyOf, statusOf } from './view.js'
+import { avatarOf, guestOf, people, missionOf, renameOf, replyOf, statusOf } from './view.js'
 import { markerOf } from './decisions.mjs'
 
 const reports = { WORKING: 'work', REVIEWING: 'review', 'NEEDS HUMAN': 'help', RESOLVED: 'resolved' }
@@ -90,6 +90,8 @@ function reportOf(body, targets) {
 // tie and stretches without posts say nothing about who was working.
 export function timeline(messages) {
   const byId = new Map(), targets = new Map(), guests = new Set(), current = new Set(['human'])
+  // An invitation anywhere in the log decides how the host is named in it.
+  const shared = people(messages).size > 1
   return messages.map(message => {
     const { id, ts, sender, body } = message
     if (sender === '@parley') {
@@ -99,7 +101,7 @@ export function timeline(messages) {
       if (guest?.removed) current.delete(guest.handle)
       else if (guest) current.add(guest.handle)
       const title = mission ? mission.by + ' · ' + first(mission.text)
-        : renameOf(message)?.text ?? guest?.text ?? avatarOf(message)?.text ?? first(body)
+        : renameOf(message, shared)?.text ?? guest?.text ?? avatarOf(message, shared)?.text ?? first(body)
       return { id, ts, sender, kind: mission ? 'mission' : 'event', title: short(title), evidence: [] }
     }
     const marker = markerOf(body)

@@ -131,3 +131,17 @@ test('access is current for the host and for anyone invited and not since remove
   assert.deepEqual([...access([...log, event('GUEST INVITED Guest1')])], ['human', 'Guest2', 'Guest1'])
   assert.deepEqual([...people(log)], [['human', 'host'], ['Guest1', 'guest'], ['Guest2', 'guest']])
 })
+
+test('in a shared room a profile change by `human` names the original host', () => {
+  const rename = { sender: '@parley', body: 'RENAME Jo human' }, icon = { sender: '@parley', body: 'AVATAR owl human' }
+  assert.equal(renameOf(rename, true).text, 'Original host set the display name to Jo')
+  assert.equal(avatarOf(icon, true).text, 'Original host chose the owl icon')
+  assert.equal(avatarOf({ sender: '@parley', body: 'AVATAR - human' }, true).text, 'Original host reset the icon')
+  assert.equal(renameOf({ sender: '@parley', body: 'RENAME Sam Guest1' }, true).text, 'Guest1 set the display name to Sam')
+  // Only true selects it, so a map index or a missing argument keeps the old words.
+  for (const value of [undefined, false, 1, 'yes', {}]) {
+    assert.equal(renameOf(rename, value).text, 'Host set the display name to Jo')
+    assert.equal(avatarOf(icon, value).text, 'Host chose the owl icon')
+  }
+  assert.deepEqual([rename, rename].map(renameOf).map(r => r.text), Array(2).fill('Host set the display name to Jo'))
+})

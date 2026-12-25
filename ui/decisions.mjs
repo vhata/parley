@@ -1,6 +1,6 @@
 // Reads decisions, proposals and milestones out of a room's messages. Pure,
 // so the browser and the command line derive the same answer from one log.
-import { avatarOf, guestOf, missionOf, renameOf, statusOf } from './view.js'
+import { avatarOf, guestOf, missionOf, people as roles, renameOf, statusOf } from './view.js'
 
 // A marker counts on the first line, or on the second directly after a
 // status line, so a quoted example lower in a message is never a vote.
@@ -31,6 +31,8 @@ export function digest(messages) {
   const people = ['human'], guests = new Set(), admitted = new Set(['human'])
   const decisionAt = new Map(), proposalAt = new Map(), open = new Set(), awaiting = new Set()
   let mission, last, current
+  // An invitation anywhere in the log decides how the host is named in it.
+  const shared = roles(messages).size > 1
   const note = (message, kind, who, text, ref) =>
     milestones.push({ id: message.id, ts: message.ts, kind, who, text, ref })
 
@@ -97,7 +99,7 @@ export function digest(messages) {
         if (guest?.removed) admitted.delete(guest.handle)
         else if (guest) admitted.add(guest.handle)
         note(message, /^ROOM (CLOSED|ARCHIVED)$/.test(body) ? 'closed' : 'event', '@parley',
-          renameOf(message)?.text ?? guest?.text ?? avatarOf(message)?.text ?? firstLine(body))
+          renameOf(message, shared)?.text ?? guest?.text ?? avatarOf(message, shared)?.text ?? firstLine(body))
       }
       continue
     }

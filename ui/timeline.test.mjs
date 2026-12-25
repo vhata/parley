@@ -185,3 +185,10 @@ test('an invited person is no agent: their votes, verdicts, proposals and status
   assert.equal(entries[7].ref, 2)
   assert.deepEqual(entries[7].evidence, [{ label: 'Commit', value: '0123abc' }])
 })
+
+test('timeline profile events name the original host once anyone is invited', () => {
+  const log = [post(1, '@parley', 'RENAME Jo human'), post(2, '@parley', 'AVATAR owl human')]
+  assert.deepEqual(timeline(log).map(e => e.title), ['Host set the display name to Jo', 'Host chose the owl icon'])
+  assert.deepEqual(timeline([...log, post(3, '@parley', 'GUEST INVITED Guest1')]).map(e => e.title).slice(0, 2),
+    ['Original host set the display name to Jo', 'Original host chose the owl icon'])
+})
