@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { promisify } from 'node:util'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -175,6 +176,7 @@ test('restart picks up changed dependencies and keeps serving through a broken u
   })
   execFileSync('./setup.sh', { cwd: root, env })
   cpSync(join(root, 'ui'), join(home, 'ui'), { recursive: true })
+  cpSync(join(root, 'assets/logo.png'), join(home, 'assets/logo.png'))
   const link = new URL(run('start', 'demo').split(/\s+/)[1])
   const headers = { authorization: 'Bearer ' + link.hash.slice(1) }
   const state = async () => (await fetch(link.origin + '/state', { headers })).json()
@@ -183,10 +185,34 @@ test('restart picks up changed dependencies and keeps serving through a broken u
   writeFileSync(source, 'throw new Error("Incomplete update")')
   assert.throws(() => run('restart'), /Restart failed/)
   assert.equal((await state()).room, 'demo')
+  const script = join(home, 'ui/app.js')
+  renameSync(script, script + '.away')
+  assert.equal(await (await fetch(link.origin + '/app.js')).text(), readFileSync(script + '.away', 'utf8'))
+  writeFileSync(source, before)
+  assert.throws(() => run('restart'), /Restart failed/)
+  renameSync(script + '.away', script)
   const sentinel = join(home, 'loaded')
   writeFileSync(source, before + '\nimport { writeFileSync } from "node:fs"; writeFileSync("loaded", "updated")\n')
   assert.match(run('restart'), /Restarted/)
   assert.equal(readFileSync(sentinel, 'utf8'), 'updated')
-  assert.match(run('restart'), /Restarted/)
-  assert.equal((await state()).room, 'demo')
+  // Exercise concurrent connections throughout the handoff, without a
+  // client retry that might hide a dropped or duplicated message.
+  const restart = promisify(execFile)(process.execPath, [join(home, 'ui/daemon.mjs'), 'restart'],
+    { cwd: home, env, timeout: 15000 })
+  const post = async body => {
+    const result = await fetch(link.origin + '/post', {
+      method: 'POST', headers, body: JSON.stringify({ room: 'demo', type: 'message', body })
+    })
+    assert.equal(result.status, 200)
+    await result.json()
+  }
+  const send = async name => {
+    for (let i = 0; i < 50; i++) await post(name + i)
+  }
+  const [result] = await Promise.all([restart, send('first'), send('second')])
+  assert.match(result.stdout, /Restarted/)
+  const after = await state()
+  assert.equal(after.room, 'demo')
+  assert.equal(after.messages.length, 100)
+  assert.equal(new Set(after.messages.map(m => m.body)).size, 100)
 })

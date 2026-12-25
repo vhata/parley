@@ -11,11 +11,19 @@ export async function dashboard(args) {
   let current, settings
   const listeners = []
   const session = { type: 'session', token: randomBytes(32).toString('hex') }
-  async function listen(port) {
-    const server = createServer({ pauseOnConnect: true }, socket => {
-      if (!current?.connected) return socket.destroy()
+  let holding = false
+  const waiting = []
+  function forward(socket) {
+    if (!current?.connected) return socket.destroy()
+    if (holding) {
+      if (waiting.length >= 256) return socket.destroy()
+      waiting.push(socket)
+    } else {
       current.send('connection', socket, error => { if (error) socket.destroy() })
-    })
+    }
+  }
+  async function listen(port) {
+    const server = createServer({ pauseOnConnect: true }, forward)
     listeners.push(server)
     server.listen(port, '127.0.0.1')
     await once(server, 'listening')
@@ -47,6 +55,9 @@ export async function dashboard(args) {
       }
       let links = []
       if (current) {
+        // Keep new requests unread until the old server has finished its
+        // writes and the new one has the complete set of guest links.
+        holding = true
         current.send('pause')
         links = (await receive(current)).links
       }
@@ -61,6 +72,8 @@ export async function dashboard(args) {
       throw new Error(failure.trim() || error.message)
     } finally {
       clearTimeout(timer)
+      holding = false
+      for (const socket of waiting.splice(0)) forward(socket)
     }
   }
   await restart()

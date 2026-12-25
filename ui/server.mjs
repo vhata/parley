@@ -52,6 +52,14 @@ const assets = new Map([
   ['/view.js', ['view.js', 'text/javascript']]
 ])
 
+// Keep a running dashboard consistent with its own server through an
+// incomplete checkout update. A new worker must read every asset first.
+const bundled = new Map()
+if (process.send) {
+  for (const [file] of assets.values())
+    bundled.set(file, await readFile(new URL(file, import.meta.url)))
+}
+
 let scan, scannedAt = 0
 async function inspect() {
   if (!scan || Date.now() - scannedAt > 5000) {
@@ -118,7 +126,7 @@ async function serve(req, res) {
     const { pathname, searchParams } = new URL(req.url, origin)
     if (req.method === 'GET' && assets.has(pathname)) {
       const [file, mime] = assets.get(pathname)
-      const body = await readFile(new URL(file, import.meta.url))
+      const body = bundled.get(file) ?? await readFile(new URL(file, import.meta.url))
       res.setHeader('Content-Type', mime)
       return res.end(body)
     }
@@ -200,6 +208,7 @@ if (process.send) {
     process.send({ links: [...active] })
   }
   const http = createServer(async (req, res) => {
+    req.socket.setTimeout(0)
     // A client must not reuse an idle connection to a retired process.
     res.setHeader('Connection', 'close')
     if (paused) {
@@ -217,7 +226,15 @@ if (process.send) {
   process.on('message', (message, socket) => {
     if (message === 'connection') {
       if (!socket) return // The client disconnected during transfer.
+      // A socket may already be here before its first HTTP bytes arrive.
+      // Drain it through response close, including the final write.
+      busy++
+      socket.once('close', () => {
+        busy--
+        pauseWhenIdle()
+      })
       http.emit('connection', socket)
+      socket.setTimeout(2000)
       socket.resume()
     } else if (message === 'pause') {
       // Never miss a revocation or cut short an agent launch.
