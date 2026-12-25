@@ -43,6 +43,7 @@ test('daemon detaches, reports a live private link and stops only its own UI', {
   assert.match(fails('stop', 'extra'), /Usage/)
   assert.match(fails('start', '--dir', 'absent'), /ENOENT/)
   assert.match(fails('start', '--port', '65536'), /Usage/)
+  assert.match(fails('start', '--guest-port', '-1'), /Usage/)
   const room = "launch & review one's room"
   writeFileSync(join(home, 'control.sock'), 'unrelated file in the working directory')
   const result = ok('start', room, '--dir', '.', '--port', '0')
@@ -103,14 +104,24 @@ test('daemon detaches, reports a live private link and stops only its own UI', {
   execFileSync(process.execPath, ['-e',
     "require('node:net').createServer().listen('control.sock', () => process.exit(0))"], { cwd: directory, env })
   assert.equal(lstatSync(path).isSocket(), true)
-  const restarted = ok('start', '--allow-agents', '--dir', home)
+  const restarted = ok('start', '--allow-agents', '--dir', home, '--guest-port', '0')
   assert.notEqual(restarted, result)
   const newLink = new URL(restarted.split(/\s+/)[1])
   const response = await fetch(newLink.origin + '/state', {
     headers: { authorization: 'Bearer ' + newLink.hash.slice(1) }
   })
   assert.equal((await response.json()).launchDir, realpathSync(home))
+  const admin = path => fetch(newLink.origin + path, {
+    method: 'POST', headers: { authorization: 'Bearer ' + newLink.hash.slice(1), origin: newLink.origin },
+    body: JSON.stringify({ room })
+  })
+  assert.equal((await admin('/create')).status, 200)
+  const guest = new URL((await (await admin('/invite')).json()).link)
+  assert.notEqual(guest.origin, newLink.origin)
+  const readGuest = () => fetch(guest.origin + '/state', { headers: { authorization: 'Bearer ' + guest.hash.slice(1) } })
+  assert.equal((await readGuest()).status, 200)
   ok('stop')
+  await assert.rejects(readGuest())
   // A stale record can never be used to signal an arbitrary PID.
   writeFileSync(path, String(process.pid))
   assert.match(fails('start'), /Unexpected file/)

@@ -28,17 +28,24 @@ const handlePool = [
   'Poppy', 'Ziggy', 'Clover', 'Cricket', 'Acorn', 'Wren', 'Otter', 'Pebble'
 ]
 
-function pickHandles(history, count) {
+function takenHandles(history) {
   const taken = new Set()
   for (const { sender, event } of history) {
     taken.add(sender.toLowerCase())
     if (!event) continue
     const rename = /^RENAME (\S+) /.exec(event)
     if (rename) taken.add(rename[1].toLowerCase())
+    const guest = /^GUEST INVITED (\S+)$/.exec(event)
+    if (guest) taken.add(guest[1].toLowerCase())
     const launch = /^AGENTS REQUESTED · Claude \d+ · Codex \d+ · (.+)$/.exec(event)
     if (launch) for (const name of launch[1].split(' ')) taken.add(name.toLowerCase())
   }
 
+  return taken
+}
+
+function pickHandles(history, count) {
+  const taken = takenHandles(history)
   const handles = []
   for (let round = 1; handles.length < count; round++) {
     const available = handlePool.map(name => round === 1 ? name : name + round)
@@ -78,6 +85,26 @@ export function openRooms(path) {
     SELECT ?, ?, ? WHERE ${roomEvent('?')} NOT IN ${locked}`)
 
   return {
+    // Reserve the handle before releasing the write lock. A revoked link
+    // still owns its original history, including any replies addressed to it.
+    invite(room) {
+      validateRoom(room)
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        if (!latest.get(room).id) throw new InputError('Invite someone to an existing room.', 409)
+        const taken = takenHandles(history.iterate(room))
+        let n = 1
+        while (taken.has('guest' + n)) n++
+        const handle = 'Guest' + n
+        if (!append.run(room, '@parley', 'GUEST INVITED ' + handle, room).changes)
+          throw new InputError('This room is closed.', 409)
+        db.exec('COMMIT')
+        return handle
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+    },
     // Reserve a new name or a precise room snapshot before launching.
     // A repeated request can never start the same batch twice.
     prepareRoom(room, goal, base, request) {
@@ -123,7 +150,7 @@ export function openRooms(path) {
       room = validateRoom(room ?? defaultRoom(rooms))
       return { rooms, room, messages: messages.all(room, after) }
     },
-    post({ room, type, body, base }) {
+    post({ room, type, body, base }, sender = 'human') {
       validateRoom(room)
       if (typeof body !== 'string' || !body.trim() || body.includes('\0'))
         throw new InputError('Enter a message or mission.')
@@ -138,7 +165,7 @@ export function openRooms(path) {
         const edit = type === 'mission'
         if (edit && version.get(room).id !== base)
           throw new InputError('The mission changed. Review the new version before saving.', 409)
-        const result = append.run(room, edit ? '@parley' : 'human',
+        const result = append.run(room, edit ? '@parley' : sender,
           edit ? 'MISSION by human\n' + body : body, room)
         if (!result.changes) throw new InputError('This room is closed.', 409)
         db.exec('COMMIT')

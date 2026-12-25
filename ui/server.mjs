@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
@@ -7,8 +8,9 @@ import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { InputError, openRooms, validateRoom } from './room.mjs'
 import { loopbackOrigin } from './loopback.mjs'
+import { guestAccess, guestRequest } from './guests.mjs'
 
-const usage = 'Usage: parley ui [ROOM] [--dir PATH] [--port 0..65535] [--allow-agents]'
+const usage = 'Usage: parley ui [ROOM] [--dir PATH] [--port 0..65535] [--guest-port 0..65535] [--allow-agents]'
 function fail(error) {
   console.error('Parley:', error.message)
   if (error.message !== usage) console.error(usage)
@@ -19,10 +21,11 @@ async function start() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: { dir: { type: 'string' }, port: { type: 'string', default: '0' },
-      'allow-agents': { type: 'boolean', default: false } }
+      'guest-port': { type: 'string' }, 'allow-agents': { type: 'boolean', default: false } }
   })
   const port = Number(values.port)
-  if (positionals.length > 1 || !/^\d+$/.test(values.port) || port > 65535)
+  const guestPort = values['guest-port']
+  if (positionals.length > 1 || [values.port, guestPort].some(p => p !== undefined && (!/^\d+$/.test(p) || Number(p) > 65535)))
     throw new Error(usage)
   const initial = positionals.length ? validateRoom(positionals[0]) : null
   const dir = await realpath(values.dir ?? '.')
@@ -32,9 +35,10 @@ async function start() {
     throw new Error('Start with parley ui after running ./setup.sh.')
   const db = openRooms(path)
   process.env.PARLEY_DB = resolve(path)
-  return { db, dir, port, initial, allowAgents: values['allow-agents'] }
+  return { db, dir, port, guestPort, initial, allowAgents: values['allow-agents'] }
 }
-const { db, dir, port, initial, allowAgents } = await start().catch(fail)
+const { db, dir, port, guestPort, initial, allowAgents } = await start().catch(fail)
+const guests = guestAccess(db)
 const token = randomBytes(32).toString('hex')
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -79,14 +83,18 @@ async function invitation(room, workflow) {
   return stdout
 }
 
-async function renameHuman({ room, name }) {
+async function profile(path, { room, name, avatar }, handle = 'human') {
   validateRoom(room)
-  if (typeof name !== 'string' || !/^(-|[A-Za-z][A-Za-z0-9_-]{0,23})$/.test(name))
+  const icon = path === '/avatar'
+  if (icon && (typeof avatar !== 'string' || !/^(-|[a-z]{1,24})$/.test(avatar)))
+    throw new InputError('Choose an avatar from the list.')
+  if (!icon && (typeof name !== 'string' || !/^(-|[A-Za-z][A-Za-z0-9_-]{0,23})$/.test(name)))
     throw new InputError('Start with a letter and use up to 24 letters, numbers, underscores or hyphens.')
   // Use the same atomic room and name checks as terminal clients.
   try {
-    await promisify(execFile)(cli, ['rename', room, 'human', name], { timeout: 6000 })
+    await promisify(execFile)(cli, [icon ? 'avatar' : 'rename', room, handle, icon ? avatar : name], { timeout: 6000 })
   } catch (err) {
+    if (icon && err.code === 1) throw new InputError('Check that the room is open and choose an available avatar.', 409)
     if (err.code === 1) throw new InputError('Name unavailable. Check that the room is open and choose an unused name.', 409)
     throw err
   }
@@ -113,14 +121,14 @@ async function startRoom({ room, goal = '', claude = 0, codex = 0, workflow = fa
   return launchAgents({ room, dir, claude, codex, handles, prompt, record: body => db.record(room, body) })
 }
 
-let origin
-const server = createServer(async (req, res) => {
+async function serve(req, res) {
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('Referrer-Policy', 'no-referrer')
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
   res.setHeader('Content-Type', 'application/json; charset=utf-8')
   try {
+    const origin = loopbackOrigin(req.socket.localPort)
     if (req.headers.host !== new URL(origin).host ||
         (req.headers.origin && req.headers.origin !== origin))
       throw new InputError('Forbidden', 403)
@@ -131,22 +139,35 @@ const server = createServer(async (req, res) => {
       res.setHeader('Content-Type', mime)
       return res.end(body)
     }
-    if (req.headers.authorization !== 'Bearer ' + token)
-      throw new InputError('Open the full link printed by parley ui.', 403)
+    const host = origin === hostOrigin && req.headers.authorization === 'Bearer ' + token
+    const guest = !host && origin === guestOrigin && guests.authenticate(req.headers.authorization)
+    if (!host && !guest) throw new InputError('Open a current link for this port.', 403)
+    if (req.method === 'POST' && (guest || pathname !== '/post') && req.headers.origin !== origin)
+      throw new InputError('Open the local UI to make changes.', 403)
     let data
-    if (req.method === 'GET' && pathname === '/state') {
+    if (guest) {
+      if (req.method !== 'GET' && req.method !== 'POST') throw new InputError('Forbidden', 403)
+      const body = req.method === 'POST' ? await readPost(req) : undefined
+      // The host may have revoked the link while the body was arriving.
+      if (body) guests.authenticate(req.headers.authorization)
+      data = await guestRequest(db, guest, pathname, searchParams, body, profile)
+    } else if (req.method === 'GET' && pathname === '/state') {
       data = db.read(searchParams.get('room') ?? initial, Number(searchParams.get('after')))
+      data.viewer = { handle: 'human', role: 'host' }
+      data.guests = guests.handles(data.room)
       if (allowAgents) data.launchDir = dir
     } else if (req.method === 'GET' && pathname === '/workspace') {
       data = await inspect()
     } else if (req.method === 'GET' && pathname === '/prompt') {
       data = { prompt: await invitation(searchParams.get('room'), searchParams.get('workflow') === '1') }
     } else if (req.method === 'POST' && pathname === '/create') {
-      if (req.headers.origin !== origin) throw new InputError('Open the local UI to create a room.', 403)
       data = await startRoom(await readPost(req))
-    } else if (req.method === 'POST' && pathname === '/rename') {
-      if (req.headers.origin !== origin) throw new InputError('Open the local UI to change your name.', 403)
-      data = await renameHuman(await readPost(req))
+    } else if (req.method === 'POST' && pathname === '/invite') {
+      data = guests.invite(await readPost(req), guestOrigin)
+    } else if (req.method === 'POST' && pathname === '/revoke') {
+      data = guests.revoke(await readPost(req))
+    } else if (req.method === 'POST' && (pathname === '/rename' || pathname === '/avatar')) {
+      data = await profile(pathname, await readPost(req))
     } else if (req.method === 'POST' && pathname === '/post') {
       data = db.post(await readPost(req))
     } else {
@@ -159,12 +180,27 @@ const server = createServer(async (req, res) => {
     if (!known) console.error(error.message)
     res.end(JSON.stringify({ error: known ? error.message : 'Parley could not complete this request.' }))
   }
-})
+}
 
-server.on('error', fail)
-server.listen(port, '127.0.0.1', () => {
-  origin = loopbackOrigin(server.address().port)
-  console.log(`Open ${origin}/#${token}\nKeep this local link private. Press Ctrl+C to stop.`)
-})
+async function listen(port) {
+  const server = createServer(serve)
+  server.on('error', fail)
+  server.listen(port, '127.0.0.1')
+  await once(server, 'listening')
+  return server
+}
 
-export { server, token }
+const server = await listen(port)
+const hostOrigin = loopbackOrigin(server.address().port)
+const guestServer = guestPort === undefined ? server : await listen(Number(guestPort))
+const guestOrigin = loopbackOrigin(guestServer.address().port)
+console.log(`Open ${hostOrigin}/#${token}\nKeep this local link private. Press Ctrl+C to stop.`)
+
+function stop() {
+  for (const listener of new Set([server, guestServer])) {
+    listener.close()
+    listener.closeAllConnections()
+  }
+}
+
+export { server, token, stop }

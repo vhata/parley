@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 
-const usage = 'Usage: parley daemon start [ROOM] [--dir PATH] [--port N] [--allow-agents] | status | stop'
+const usage = 'Usage: parley daemon start [ROOM] [--dir PATH] [--port N] [--guest-port N] [--allow-agents] | status | stop'
 const [action, ...args] = process.argv.slice(2)
 const stopped = 'Parley UI is not running for this database.'
 
@@ -85,8 +85,7 @@ async function serve(directory) {
 
   process.chdir(project)
   process.argv.splice(2, 1) // leave the same arguments as a foreground UI
-  const { server, token } = await import('./server.mjs')
-  if (!server.listening) await once(server, 'listening')
+  const { server, token, stop } = await import('./server.mjs')
   const link = 'http://127.0.0.1:' + server.address().port + '/#' + token
   let stopping = false
   const control = createServer({ allowHalfOpen: true }, socket => {
@@ -105,8 +104,7 @@ async function serve(directory) {
       // libuv removes a bound socket by its original, relative name.
       process.chdir(directory)
       control.close()
-      server.close()
-      server.closeAllConnections()
+      stop()
       lock.close()
       // Other handles (such as detached agents) must not keep the UI alive.
       socket.end('Stopped Parley UI.', () => process.exit(0))

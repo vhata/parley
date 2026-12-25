@@ -30,7 +30,11 @@ async function startUI(t, ...options) {
   const room = "one's room"
   child = spawn(process.execPath, ['ui/server.mjs', room, '--dir', home, ...options],
     { cwd, env: fakeProviders(env), stdio: ['ignore', 'pipe', 'inherit'] })
-  const link = new URL((await once(child.stdout, 'data'))[0].toString().split(/\s+/)[1])
+  const [line] = await Promise.race([
+    once(child.stdout, 'data'),
+    once(child, 'exit').then(() => { throw new Error('UI exited before printing its link') })
+  ])
+  const link = new URL(line.toString().split(/\s+/)[1])
   const headers = { authorization: 'Bearer ' + link.hash.slice(1) }
   const get = path => fetch(link.origin + path, { headers }).then(r => r.json())
   const post = (data, extra) => fetch(link.origin + '/post',
@@ -40,6 +44,115 @@ async function startUI(t, ...options) {
   })
   return { cli, env, cwd, room, link, headers, get, post, create }
 }
+
+function request(link, path, body, origin = link.origin) {
+  const headers = { authorization: 'Bearer ' + link.hash.slice(1), origin }
+  return fetch(link.origin + path, { method: body ? 'POST' : 'GET', headers, body: JSON.stringify(body) })
+}
+
+test('personal links preserve identity, isolate rooms and allow only chat and self-renames', async t => {
+  const { cli, room, get, link, post } = await startUI(t, '--allow-agents')
+  const other = 'private'
+  cli('post', other, 'human', 'Private notes')
+  assert.equal((await request(link, '/invite', { room })).status, 409)
+  cli('post', room, 'Pip', 'HUMAN DECISION | Spend?')
+  assert.equal((await request(link, '/invite', { room }, 'https://example.org')).status, 403)
+  assert.equal((await request(link, '/avatar', { room, avatar: 'bad key' })).status, 400)
+  assert.equal((await request(link, '/avatar', { room, avatar: 'fox' }, 'https://example.org')).status, 403)
+  const invite = await request(link, '/invite', { room })
+  assert.equal(invite.status, 200)
+  const { handle, link: url } = await invite.json()
+  const guest = new URL(url)
+  assert.equal(guest.origin, link.origin)
+  assert.notEqual(guest.hash, link.hash)
+  const host = await get('/state')
+  assert.deepEqual(host.viewer, { handle: 'human', role: 'host' })
+  assert.deepEqual(host.guests, [handle])
+  assert.deepEqual((await get('/state?room=private')).guests, [])
+  const state = async () => (await request(guest, '/state')).json()
+  const before = await state()
+  assert.deepEqual(before.viewer, { handle, role: 'guest' })
+  assert.equal(before.room, room)
+  assert.deepEqual(before.rooms.map(r => r.room), [room])
+  assert.equal(before.launchDir, undefined)
+  assert.equal(before.guests, undefined)
+  assert.ok(!JSON.stringify(before).includes(guest.hash.slice(1)))
+  const message = { room, type: 'message', body: '@Pip #2 Hello', sender: 'human' }
+  for (const [path, data] of [
+    ['/state?room=private'], ['/workspace'], ['/prompt?room=private'],
+    ['/post', { ...message, room: other }], ['/rename', { room: other, name: 'Ada' }],
+    ['/avatar', { room: other, avatar: 'fox' }],
+    ['/post', { ...message, type: 'mission', base: 0 }],
+    ['/invite', { room }], ['/revoke', { room, handle }], ['/create', { room: 'new' }],
+    ['/create', { room: 'launch', goal: 'Work', confirmed: true, codex: 1 }],
+    ['/close', { room }], ['/archive', { room }], ['/reopen', { room }]
+  ]) assert.equal((await request(guest, path, data)).status, 403, path)
+  for (const body of ['APPROVE #2', 'STATUS: WORKING\nDECLINE #2', 'AGREE #2',
+    'DECISION | Launch', 'HUMAN DECISION | Launch', 'PROPOSAL | Done', 'SATISFIED #2'])
+    assert.equal((await request(guest, '/post', { ...message, body })).status, 403, body)
+  assert.equal((await request(guest, '/post', message, 'https://example.org')).status, 403)
+  assert.equal((await request(guest, '/avatar', { room, avatar: '../image.png' })).status, 400)
+  assert.equal((await request(guest, '/post', message)).status, 200)
+  assert.equal((await request(guest, '/rename', { room, name: 'Ada', handle: 'human' })).status, 200)
+  const after = await state()
+  assert.deepEqual(after.viewer, before.viewer)
+  assert.deepEqual(after.messages.slice(2).map(m => [m.sender, m.body]),
+    [[handle, message.body], ['@parley', 'RENAME Ada ' + handle]])
+  assert.equal((await post({ ...message, body: 'APPROVE #2' })).status, 200)
+  assert.equal((await state()).messages.at(-1).sender, 'human')
+  cli('close', room)
+  assert.equal((await request(guest, '/post', message)).status, 409)
+  assert.equal((await request(link, '/invite', { room })).status, 409)
+  assert.equal((await state()).rooms[0].closed, 1)
+  cli('reopen', room)
+  assert.equal((await request(guest, '/post', message)).status, 200)
+  assert.equal((await request(link, '/revoke', { room: other, handle })).status, 404)
+  assert.equal((await request(link, '/revoke', { room, handle })).status, 200)
+  assert.equal((await request(guest, '/state')).status, 403)
+  assert.equal((await request(guest, '/avatar', { room, avatar: 'fox' })).status, 403)
+  assert.equal((await request(guest, '/post', message)).status, 403)
+  assert.equal((await get('/state')).messages.at(-1).body, 'GUEST REMOVED ' + handle)
+  assert.deepEqual((await get('/state')).guests, [])
+})
+
+test('guest port never accepts host credentials and a closed room can revoke read access', async t => {
+  const { cli, room, get, link } = await startUI(t, '--guest-port', '0')
+  cli('post', room, 'human', 'Please review')
+  const invite = await (await request(link, '/invite', { room })).json()
+  const guest = new URL(invite.link)
+  assert.equal(guest.hostname, '127.0.0.1')
+  assert.notEqual(guest.origin, link.origin)
+  assert.equal((await request(guest, '/state')).status, 200)
+  assert.equal((await request(guest, '/state', undefined, link.origin)).status, 403)
+  assert.equal((await request(new URL('/' + link.hash, guest), '/state')).status, 403)
+  assert.equal((await request(new URL('/' + guest.hash, link), '/state')).status, 403)
+  cli('close', room)
+  assert.equal((await request(link, '/revoke', { room, handle: invite.handle })).status, 200)
+  assert.equal((await request(guest, '/state')).status, 403)
+  assert.equal((await get('/state')).messages.at(-1).body, 'ROOM CLOSED')
+})
+
+test('revoking one personal link preserves the other guests and identically named guests elsewhere', async t => {
+  const { cli, room, link, get } = await startUI(t)
+  const other = 'archive'
+  const invite = async room => new URL((await (await request(link, '/invite', { room })).json()).link)
+  cli('post', room, 'human', 'Here')
+  cli('post', other, 'human', 'There')
+  const first = await invite(room)
+  const second = await invite(room)
+  const elsewhere = await invite(other)
+  assert.deepEqual((await get('/state')).guests, ['Guest1', 'Guest2'])
+  assert.equal((await request(link, '/revoke', { room, handle: 'Guest1' })).status, 200)
+  assert.equal((await request(first, '/state')).status, 403)
+  assert.deepEqual((await get('/state')).guests, ['Guest2'])
+  for (const [guest, target, handle] of [[second, room, 'Guest2'], [elsewhere, other, 'Guest1']]) {
+    const post = { room: target, type: 'message', body: 'Still here', handle: 'human' }
+    assert.equal((await request(guest, '/post', post)).status, 200)
+    const state = await (await request(guest, '/state')).json()
+    assert.equal(state.room, target)
+    assert.equal(state.messages.at(-1).sender, handle)
+  }
+})
 
 test('the name editor can only set the human display name in an open room', async t => {
   const { cli, room, get, link, headers } = await startUI(t)

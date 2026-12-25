@@ -22,6 +22,27 @@ function fixture(t) {
 
 const team = { claude: 1, codex: 2 }
 
+test('guest invitations reserve fresh room handles across writers and respect room locks', t => {
+  const { db, client, path } = fixture(t)
+  const other = openRooms(path)
+  t.after(() => other.close())
+  const room = 'design'
+  assert.throws(() => client.invite(room), /existing room/)
+  const add = db.prepare('INSERT INTO msgs(room, sender, body) VALUES (?, ?, ?)')
+  add.run(room, 'GuEsT1', 'Here')
+  add.run(room, '@parley', 'RENAME guest2 human')
+  add.run(room, '@parley', 'AGENTS REQUESTED · Claude 1 · Codex 0 · GUEST3')
+  add.run(room, '@parley', 'GUEST INVITED Guest4')
+  add.run(room, '@parley', 'GUEST REMOVED Guest4')
+  add.run('other', 'Guest5', 'Here')
+  add.run(room, 'Pip', 'GUEST INVITED Guest5')
+  assert.equal(client.invite(room), 'Guest5')
+  assert.equal(other.invite(room), 'Guest6')
+  assert.equal(client.read(room, 0).messages.at(-1).body, 'GUEST INVITED Guest6')
+  add.run(room, '@parley', 'ROOM CLOSED')
+  assert.throws(() => client.invite(room), /closed/)
+})
+
 test('launches reserve short room handles before posts and avoid every alias and sender', t => {
   const { db, client, path } = fixture(t)
   const second = openRooms(path)
