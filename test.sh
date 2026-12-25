@@ -146,6 +146,19 @@ done
 expect_failure "$cli" prompt demo --unknown
 expect_failure "$cli" prompt demo --workflow extra
 
+# Setup refuses a directory where its link belongs and leaves it alone.
+mkdir -p "$scratch/occupied/bin/parley"
+echo kept > "$scratch/occupied/bin/parley/notes"
+if HOME="$scratch/occupied" ./setup.sh > "$scratch/out" 2> "$scratch/err"; then exit 1; fi
+grep -Fq 'is a directory' "$scratch/err"
+[[ "$(ls -A "$scratch/occupied/bin/parley")" = notes && "$(cat "$scratch/occupied/bin/parley/notes")" = kept ]]
+[[ ! -e "$scratch/occupied/.local" ]]
+# A second run over its own link, or over a stale one, ends at this checkout.
+mkdir -p "$scratch/again/bin" && ln -s /nonexistent "$scratch/again/bin/parley"
+HOME="$scratch/again" ./setup.sh >/dev/null
+HOME="$scratch/again" ./setup.sh >/dev/null
+[[ "$(readlink "$scratch/again/bin/parley")" = "$(pwd)/parley" ]]
+
 # The mission lives in the existing log, so a database made by setup alone works.
 [[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" \
   "SELECT group_concat(name, ',') FROM pragma_table_info('msgs');")" = id,room,sender,body,ts ]]
