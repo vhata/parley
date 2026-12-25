@@ -1,0 +1,135 @@
+import { fork } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { once } from 'node:events'
+import { lstatSync, mkdirSync, realpathSync, unlinkSync } from 'node:fs'
+import { connect, createServer } from 'node:net'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
+
+const usage = 'Usage: parley daemon start [ROOM] [--dir PATH] [--port N] [--allow-agents] | status | stop'
+const [action, ...args] = process.argv.slice(2)
+const stopped = 'Parley UI is not running for this database.'
+
+// A short Unix socket path also works with long HOME and database paths on
+// macOS. Only this user may retrieve the private link or request shutdown.
+function controlPath() {
+  const db = realpathSync(process.env.PARLEY_DB)
+  const id = createHash('sha256').update(db).digest('hex').slice(0, 32)
+  const directory = '/tmp/parley-' + process.getuid() + '-' + id
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  const info = lstatSync(directory)
+  if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077))
+    throw new Error('Unsafe daemon directory: ' + directory)
+  return join(directory, 'control.sock')
+}
+
+async function serve(path) {
+  // SQLite releases this private lock even on a crash. Never lock the chat
+  // database, and never unlink a stale socket until we own the lock.
+  const lock = new DatabaseSync(path + '.lock')
+  try {
+    lock.exec('BEGIN IMMEDIATE')
+  } catch (error) {
+    if (error.errcode !== 5) throw error
+    throw new Error('UI already running or starting. Use parley daemon status.')
+  }
+  const stale = lstatSync(path, { throwIfNoEntry: false })
+  if (stale) {
+    if (!stale.isSocket()) throw new Error('Unexpected file at ' + path)
+    const probe = connect(path)
+    probe.setTimeout(3000, () => probe.destroy(new Error('Control socket is busy.')))
+    try {
+      await once(probe, 'connect')
+      throw new Error('Another listener is using ' + path)
+    } catch (error) {
+      if (error.code !== 'ECONNREFUSED') throw error
+      unlinkSync(path)
+    }
+  }
+
+  process.argv.splice(2, 1) // leave the same arguments as a foreground UI
+  const { server, token } = await import('./server.mjs')
+  if (!server.listening) await once(server, 'listening')
+  const link = 'http://127.0.0.1:' + server.address().port + '/#' + token
+  let stopping = false
+  const control = createServer({ allowHalfOpen: true }, socket => {
+    socket.on('error', () => {})
+    socket.setTimeout(3000, () => socket.destroy())
+    let command = ''
+    socket.on('data', data => {
+      command += data
+      if (command.length > 6) socket.destroy()
+    })
+    socket.once('end', () => {
+      if (stopping) return socket.destroy()
+      if (command === 'status') return socket.end(link)
+      if (command !== 'stop') return socket.destroy()
+      stopping = true
+      control.close()
+      server.close()
+      server.closeAllConnections()
+      lock.close()
+      // Other handles (such as detached agents) must not keep the UI alive.
+      socket.end('Stopped Parley UI.', () => process.exit(0))
+    })
+  })
+  control.listen(path)
+  await once(control, 'listening')
+  process.send({ link })
+}
+
+function display(link) {
+  console.log('Open ' + link + '\nKeep this local link private. Run parley daemon stop to stop the UI.')
+}
+
+async function start() {
+  const child = fork(fileURLToPath(import.meta.url), ['serve', ...args], {
+    detached: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc']
+  })
+  let failure = ''
+  child.stderr.on('data', data => { failure += data })
+  const timer = setTimeout(() => child.kill(), 15000)
+  try {
+    const link = await new Promise((resolve, reject) => {
+      child.once('message', message => resolve(message.link))
+      child.once('error', reject)
+      child.once('close', () => reject(new Error(failure.trim() || 'UI did not start.')))
+    })
+    child.disconnect()
+    child.stderr.destroy()
+    child.unref()
+    display(link)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function request(path) {
+  const client = connect(path)
+  client.setTimeout(3000, () => client.destroy(new Error('UI control timed out.')))
+  client.end(action)
+  let reply = ''
+  try {
+    for await (const chunk of client) reply += chunk
+  } catch (error) {
+    if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error
+    if (action === 'stop') return console.log(stopped)
+    throw new Error(stopped)
+  }
+  if (action === 'status' && /^http:\/\/127\.0\.0\.1:\d+\/#\w{64}$/.test(reply)) display(reply)
+  else if (action === 'stop' && reply === 'Stopped Parley UI.') console.log(reply)
+  else throw new Error('Unexpected UI control response.')
+}
+
+try {
+  if (action === 'serve' && process.send) {
+    process.stderr.on('error', () => {}) // the starting terminal has disconnected
+    await serve(controlPath())
+  } else if (action === 'start') await start()
+  else if (['status', 'stop'].includes(action) && !args.length) await request(controlPath())
+  else throw new Error(usage)
+} catch (error) {
+  console.error(error.message)
+  process.exit(1)
+}

@@ -1,0 +1,79 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { lstatSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+test('daemon detaches, reports a live private link and stops only its own UI', { timeout: 30000 }, async t => {
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const home = mkdtempSync(join(tmpdir(), 'parley-daemon-'))
+  const db = join(home, '.local/share/parley/parley.db')
+  const env = { ...process.env, HOME: home, PARLEY_DB: db }
+  execFileSync('./setup.sh', { cwd: root, env })
+  const id = createHash('sha256').update(realpathSync(db)).digest('hex').slice(0, 32)
+  const directory = '/tmp/parley-' + process.getuid() + '-' + id
+  const run = (...args) => spawnSync(process.execPath, [join(root, 'ui/daemon.mjs'), ...args],
+    { cwd: home, env, encoding: 'utf8', timeout: 5000 })
+  const ok = (...args) => {
+    const result = run(...args)
+    assert.equal(result.status, 0, result.stderr || result.error?.message)
+    return result.stdout
+  }
+  const fails = (...args) => {
+    const result = run(...args)
+    assert.equal(result.status, 1, result.stderr || result.error?.message)
+    return result.stderr
+  }
+  t.after(() => {
+    run('stop')
+    rmSync(directory, { force: true, recursive: true })
+    rmSync(home, { force: true, recursive: true })
+  })
+
+  assert.match(fails('status'), /not running/)
+  assert.match(fails('stop', 'extra'), /Usage/)
+  assert.match(fails('start', '--dir', 'absent'), /ENOENT/)
+  assert.match(fails('start', '--port', '65536'), /Usage/)
+  const room = "launch & review one's room"
+  const result = ok('start', room, '--dir', '.', '--port', '0')
+  const link = new URL(result.split(/\s+/)[1])
+  const headers = { authorization: 'Bearer ' + link.hash.slice(1) }
+  assert.equal(link.hostname, '127.0.0.1')
+  assert.equal(lstatSync(directory).mode & 0o777, 0o700)
+  assert.equal((await fetch(link.origin + '/state')).status, 403)
+  const state = await (await fetch(link.origin + '/state', { headers })).json()
+  assert.equal(state.room, room)
+  assert.equal(state.launchDir, undefined)
+  assert.match(fails('start', 'other'), /already running/)
+  assert.equal(ok('status'), result)
+
+  // Alternate paths to the same database must find the same process.
+  env.PARLEY_DB = join(home, 'alias')
+  symlinkSync(db, env.PARLEY_DB)
+  assert.equal(ok('status'), result)
+  assert.match(ok('stop'), /Stopped/)
+  await assert.rejects(fetch(link.origin + '/state', { headers }))
+  assert.match(ok('stop'), /not running/)
+  assert.match(fails('status'), /not running/)
+
+  // Reproduce an exit without the control server closing its Unix socket.
+  const path = join(directory, 'control.sock')
+  execFileSync(process.execPath, ['-e',
+    "require('node:net').createServer().listen(process.argv[1], () => process.exit(0))", path], { env })
+  assert.equal(lstatSync(path).isSocket(), true)
+  const restarted = ok('start', '--allow-agents', '--dir', home)
+  assert.notEqual(restarted, result)
+  const newLink = new URL(restarted.split(/\s+/)[1])
+  const response = await fetch(newLink.origin + '/state', {
+    headers: { authorization: 'Bearer ' + newLink.hash.slice(1) }
+  })
+  assert.equal((await response.json()).launchDir, realpathSync(home))
+  ok('stop')
+  // A stale record can never be used to signal an arbitrary PID.
+  writeFileSync(path, String(process.pid))
+  assert.match(fails('start'), /Unexpected file/)
+  assert.equal(lstatSync(path).isFile(), true)
+})
