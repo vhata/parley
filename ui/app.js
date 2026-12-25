@@ -1,4 +1,5 @@
 import { $, el, button, icon, avatar, color, missionOf, statusOf, roster, swarm, showWorkspace } from './view.js'
+import { digest, describe, markdown } from './decisions.mjs'
 
 const token = location.hash.slice(1) || sessionStorage.getItem('key')
 if (location.hash) {
@@ -61,7 +62,7 @@ $('cancel').onclick = () => $('modal').close()
 
 const drafts = new Map()
 const seen = new Map()
-let rooms = [], room, messages = [], agents = [], mission
+let rooms = [], room, messages = [], agents = [], mission, launchDir
 let closed = false, sending = false, generation = 0, timer
 const feed = $('feed')
 const input = $('message')
@@ -113,18 +114,125 @@ function switchRoom(name) {
   sync()
 }
 
-$('new').onclick = () => {
+function roomForm(existing = false, includeWorkflow = false) {
+  const base = existing ? cursor() : 0
   const field = el('input')
+  if (existing) field.value = room
   field.placeholder = 'e.g. release-checks'
   field.setAttribute('aria-label', 'Room name')
   field.maxLength = 120
-  dialog('Start a room', [field, el('p', '', 'Your first message or mission creates the room for everyone.')],
-    'Open room', () => {
-      const name = field.value.trim()
-      if (!name) throw new Error('Enter a room name.')
-      switchRoom(name)
-    })
+  const goal = el('textarea')
+  goal.rows = 3
+  goal.placeholder = 'What should the agents achieve?'
+  goal.setAttribute('aria-label', 'Room mission')
+  goal.maxLength = 15000
+  const items = existing ? [] : [el('h2', '', 'Room name'), field, el('h2', '', 'Mission'), goal]
+  const counts = el('div', 'row counts')
+  function quantity(name) {
+    const label = el('label', '', name)
+    const count = el('input')
+    count.type = 'number'
+    count.min = '0'
+    count.max = '6'
+    count.value = '0'
+    label.append(count)
+    counts.append(label)
+    return count
+  }
+  const claude = quantity('Claude')
+  const codex = quantity('Codex')
+  const options = el('div')
+  function choice(description) {
+    const label = el('label', 'row workflow')
+    const check = el('input')
+    check.type = 'checkbox'
+    label.append(check, description)
+    options.append(label)
+    return check
+  }
+  const workflow = choice('Include guidance on TODOs, checks and pull requests')
+  workflow.checked = includeWorkflow
+  const warning = el('p', 'conflict')
+  options.append(warning)
+  const confirmed = choice('I approve starting these agents and any usage charges.')
+  confirmed.onchange = () => { $('error').textContent = '' }
+  if (launchDir) items.push(el('h2', '', 'Start up to six agents'), counts, options)
+  else items.push(el('p', '', 'Invite agents by hand, or start the UI with --allow-agents to launch them here.'))
+
+  const title = existing ? 'Start agents in #' + room : 'New room'
+  dialog(title, items, 'Create room', async () => {
+    const name = existing ? field.value : field.value.trim()
+    if (!name) throw new Error('Enter a room name.')
+    const total = Number(claude.value) + Number(codex.value)
+    if (!claude.checkValidity() || !codex.checkValidity() || total > 6 || (existing && !total))
+      throw new Error('Choose up to six agents.')
+    if (total && !existing && !goal.value.trim()) throw new Error('Set a mission for your agents.')
+    if (total && !confirmed.checked) throw new Error('Confirm the potential cost before starting agents.')
+    const request = { room: name, goal: goal.value, base, claude: Number(claude.value),
+      codex: Number(codex.value), confirmed: confirmed.checked, workflow: workflow.checked }
+    confirmed.checked = false
+    $('cancel').disabled = true
+    $('modal').oncancel = event => event.preventDefault()
+    try {
+      const result = await api('/create', request)
+      if (name === room) await sync()
+      else switchRoom(name)
+      if (total) notify(`${result.started} started · ${result.failed} failed. Check the room for updates.`)
+    } finally {
+      $('cancel').disabled = false
+      $('modal').oncancel = null
+    }
+  })
+  function update() {
+    confirmed.checked = false
+    $('error').textContent = ''
+    const total = Number(claude.value) + Number(codex.value)
+    options.hidden = !total
+    warning.textContent = `Running ${total === 1 ? 'an agent' : total + ' agents'} in ${launchDir} can incur charges. Agents use your configured permissions.` +
+      (Number(codex.value) ? ' Codex also gets write access to the default Parley data directory when used.' : '')
+    $('confirm').textContent = existing ? 'Start agents' : total ? 'Create and start agents' : 'Create room'
+  }
+  for (const control of [field, goal, claude, codex, workflow]) control.oninput = update
+  update()
   field.onkeydown = event => { if (event.key === 'Enter') $('confirm').click() }
+}
+$('new').onclick = () => roomForm()
+
+$('catchup').onclick = () => {
+  const report = digest(messages)
+  const items = []
+  function link(id, title, detail) {
+    const row = button('', () => { $('modal').close(); jump(id) }, 'milestone')
+    row.append(el('b', '', title), el('span', '', detail), el('small', '', '#' + id))
+    items.push(row)
+  }
+  if (report.waiting.length) items.push(el('h2', '', 'Needs you'))
+  for (const w of report.waiting) link(w.id, w.agent, w.detail || 'Asked for help')
+  if (report.decisions.length) items.push(el('h2', '', 'Decisions'))
+  for (const d of report.decisions.slice().reverse()) {
+    link(d.id, d.title || 'Untitled decision', `${d.state} · ${d.agree.length} agree · ${d.object.length} opposed · ${d.needed} required` +
+      (d.state === 'awaiting human' ? ` · Post APPROVE #${d.id} or DECLINE #${d.id}` : '') +
+      (d.state === 'open' && d.owed.length ? ' · waiting for ' + d.owed.join(', ') : ''))
+  }
+  for (const p of report.proposals.filter(p => !p.superseded)) {
+    items.push(el('h2', '', 'Final review'))
+    link(p.id, p.title, p.agreed ? 'Everyone is satisfied' :
+      [p.concerns.length && 'Concerns from ' + p.concerns.join(', '),
+        p.owed.length && 'Waiting for ' + p.owed.join(', ')].filter(Boolean).join(' · '))
+  }
+  items.push(el('h2', '', 'Milestones'))
+  if (!report.milestones.length) items.push(el('p', '', 'No milestones yet.'))
+  for (const m of report.milestones.slice().reverse()) {
+    link(m.id, describe(m), time(m.ts).toLocaleString())
+  }
+  const save = button('Download Markdown', () => {
+    const a = el('a')
+    a.download = 'parley-' + room.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 80) + '.md'
+    a.href = URL.createObjectURL(new Blob([markdown(room, report)], { type: 'text/markdown' }))
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  }, 'outline')
+  dialog('Catch up on #' + room, [save, ...items])
 }
 
 async function invite() {
@@ -148,7 +256,7 @@ async function invite() {
     include.onchange = async () => {
       if (include.checked && !extended) {
         feedback.textContent = 'Loading workflow…'
-        include.disabled = $('confirm').disabled = true
+        start.disabled = include.disabled = $('confirm').disabled = true
         $('error').textContent = ''
         try {
           extended = (await api(path + '&workflow=1')).prompt
@@ -156,15 +264,20 @@ async function invite() {
           include.checked = false
           if (include.isConnected) $('error').textContent = 'Could not load the repository workflow.'
         } finally {
-          if (include.isConnected) include.disabled = $('confirm').disabled = false
+          if (include.isConnected) start.disabled = include.disabled = $('confirm').disabled = false
         }
       }
       text.value = include.checked ? extended : prompt
       feedback.textContent = include.checked ? 'Workflow added at the end of the invitation.' : ''
     }
+    const start = button('Start local agents', () => {
+      $('modal').close()
+      roomForm(true, include.checked)
+    }, 'outline')
+    start.hidden = !launchDir || !cursor()
     dialog('Invite agents to #' + room,
       [el('p', '', 'Paste this into each agent’s session. They need access to the same Parley database.'),
-        option, feedback, text],
+        option, feedback, text, start],
       'Copy invitation', async () => {
         text.select()
         await navigator.clipboard.writeText(text.value)
@@ -268,9 +381,10 @@ function messageNode(msg) {
   const article = el('article')
   article.id = 'm' + id
   const update = missionOf(msg)
-  if (update || (sender === '@parley' && body === 'ROOM CLOSED')) {
+  if (sender === '@parley') {
     article.className = 'event'
-    article.append(icon(update ? 'flag' : 'lock'), el('b', '', update ? 'Mission updated by ' + update.by : 'Room closed'),
+    const locked = body === 'ROOM CLOSED'
+    article.append(icon(locked ? 'lock' : 'flag'), el('b', '', update ? 'Mission updated by ' + update.by : locked ? 'Room closed' : body),
       el('time', '', clock(ts) + '  ·  #' + id))
     if (update) article.append(el('div', 'body', update.text))
     return article
@@ -369,6 +483,7 @@ async function sync() {
     const start = messages.length
     const changed = JSON.stringify(rooms) !== JSON.stringify(data.rooms)
     rooms = data.rooms
+    launchDir = data.launchDir
     if (!seen.size) for (const item of rooms) seen.set(item.room, item.latest)
     const locked = Boolean(rooms.find(r => r.room === room)?.closed)
     const refresh = first || locked !== closed

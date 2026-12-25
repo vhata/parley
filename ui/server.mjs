@@ -4,9 +4,10 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { parseArgs, promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
 import { InputError, openRooms, validateRoom } from './room.mjs'
 
-const usage = 'Usage: parley ui [ROOM] [--dir PATH] [--port 0..65535]'
+const usage = 'Usage: parley ui [ROOM] [--dir PATH] [--port 0..65535] [--allow-agents]'
 function fail(error) {
   console.error('Parley:', error.message)
   if (error.message !== usage) console.error(usage)
@@ -16,7 +17,8 @@ function fail(error) {
 async function start() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { dir: { type: 'string' }, port: { type: 'string', default: '0' } }
+    options: { dir: { type: 'string' }, port: { type: 'string', default: '0' },
+      'allow-agents': { type: 'boolean', default: false } }
   })
   const port = Number(values.port)
   if (positionals.length > 1 || !/^\d+$/.test(values.port) || port > 65535)
@@ -28,15 +30,17 @@ async function start() {
   if (!path || !(await stat(path).catch(() => null))?.isFile())
     throw new Error('Start with parley ui after running ./setup.sh.')
   const db = openRooms(path)
-  return { db, dir, port, initial }
+  process.env.PARLEY_DB = resolve(path)
+  return { db, dir, port, initial, allowAgents: values['allow-agents'] }
 }
-const { db, dir, port, initial } = await start().catch(fail)
+const { db, dir, port, initial, allowAgents } = await start().catch(fail)
 const token = randomBytes(32).toString('hex')
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/logo.png', ['../assets/logo.png', 'image/png']],
   ['/style.css', ['style.css', 'text/css']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/decisions.mjs', ['decisions.mjs', 'text/javascript']],
   ['/view.js', ['view.js', 'text/javascript']]
 ])
 
@@ -64,6 +68,34 @@ async function readPost(req) {
   throw new InputError('Invalid post.')
 }
 
+async function invitation(room, workflow) {
+  const cli = fileURLToPath(new URL('../parley', import.meta.url))
+  const args = ['prompt', validateRoom(room)]
+  if (workflow) args.push('--workflow')
+  const { stdout } = await promisify(execFile)(cli, args, { timeout: 3000 })
+  return stdout
+}
+
+async function startRoom({ room, goal = '', claude = 0, codex = 0, workflow = false, confirmed, base = 0 }) {
+  validateRoom(room)
+  if (!room.trim() || room.length > 120 || typeof goal !== 'string' || goal.includes('\0') || goal.length > 15000)
+    throw new InputError('Use a room name up to 120 characters and a mission up to 15,000 characters.')
+  if (![claude, codex, base].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      claude + codex > 6 || typeof workflow !== 'boolean' || (base && (goal || !claude && !codex)))
+    throw new InputError('Choose up to six agents and a valid room.')
+  if (!claude && !codex) {
+    db.prepareRoom(room, goal.trim(), 0)
+    return { started: 0, failed: 0 }
+  }
+  if (!allowAgents) throw new InputError('Restart the UI with --allow-agents to launch agents.', 403)
+  if (confirmed !== true) throw new InputError('Confirm the potential cost before starting agents.', 403)
+  if (!base && !goal.trim()) throw new InputError('Set a mission for your agents.')
+  const { launchAgents } = await import('./launcher.mjs')
+  const prompt = await invitation(room, workflow)
+  db.prepareRoom(room, goal.trim(), base, `AGENTS REQUESTED · Claude ${claude} · Codex ${codex}`)
+  return launchAgents({ room, dir, claude, codex, prompt, record: body => db.record(room, body) })
+}
+
 let origin
 const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store')
@@ -87,15 +119,14 @@ const server = createServer(async (req, res) => {
     let data
     if (req.method === 'GET' && pathname === '/state') {
       data = db.read(searchParams.get('room') ?? initial, Number(searchParams.get('after')))
+      if (allowAgents) data.launchDir = dir
     } else if (req.method === 'GET' && pathname === '/workspace') {
       data = await inspect()
     } else if (req.method === 'GET' && pathname === '/prompt') {
-      const cli = fileURLToPath(new URL('../parley', import.meta.url))
-      const room = validateRoom(searchParams.get('room'))
-      const args = ['prompt', room]
-      if (searchParams.get('workflow') === '1') args.push('--workflow')
-      const { stdout } = await promisify(execFile)(cli, args, { timeout: 3000 })
-      data = { prompt: stdout }
+      data = { prompt: await invitation(searchParams.get('room'), searchParams.get('workflow') === '1') }
+    } else if (req.method === 'POST' && pathname === '/create') {
+      if (req.headers.origin !== origin) throw new InputError('Open the local UI to create a room.', 403)
+      data = await startRoom(await readPost(req))
     } else if (req.method === 'POST' && pathname === '/post') {
       data = db.post(await readPost(req))
     } else {
@@ -115,3 +146,5 @@ server.listen(port, '127.0.0.1', () => {
   origin = 'http://127.0.0.1:' + server.address().port
   console.log(`Open ${origin}/#${token}\nKeep this local link private. Press Ctrl+C to stop.`)
 })
+
+export { server, token }

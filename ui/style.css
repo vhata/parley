@@ -51,7 +51,8 @@ footer {padding:18px 20px;border-top:1px solid var(--line);gap:12px}
 #mission h2,#goal:hover,#edit {color:var(--mint)}
 #mission .row {gap:12px}
 #revision,#edit {font-size:12px;padding:2px 4px;max-width:47%;display:block}
-#edit {margin-left:auto;display:flex;gap:6px}
+#catchup {margin-left:auto;font-size:12px;color:var(--mint);padding:2px 0;white-space:nowrap;flex:none}
+#edit {display:flex;gap:6px;flex:none}
 #edit .icon {width:14px}
 #goal {display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:15px;text-align:left;white-space:pre-wrap;padding:3px 0 0;color:var(--text);overflow-wrap:anywhere;width:100%}
 #goal:hover {background:none}
@@ -140,6 +141,15 @@ dialog::backdrop,#shade {background:#050910ab;backdrop-filter:blur(3px)}
 #cancel,#confirm,[data-dismiss] {margin-left:auto}
 #content {margin:12px 0}
 #content p {color:var(--sub);margin-bottom:12px}
+#content h2 {margin:14px 0 6px}
+.counts {margin-bottom:14px}
+.counts label {flex:1;color:var(--sub)}
+.counts input {margin-top:4px}
+.milestone {display:grid;text-align:left;justify-content:stretch;gap:3px;padding:10px 12px;background:var(--soft);margin-bottom:6px;width:100%}
+.milestone b {color:var(--text)}
+.milestone span,.milestone b {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+.milestone small {color:var(--mint)}
+.milestone:hover:not(:disabled) {background:#2e3949}
 .workflow {cursor:pointer;margin-bottom:12px}
 .workflow input {width:16px;height:16px;flex:none;margin:0;accent-color:var(--mint)}
 #content .conflict {white-space:pre-wrap;color:#ffc583}

@@ -3,7 +3,7 @@ const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const { spawn, execFileSync } = require('node:child_process')
 const { once } = require('node:events')
-const { mkdtempSync, rmSync, writeFileSync } = require('node:fs')
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
@@ -41,7 +41,16 @@ async function check() {
     post('Cedar', 'STATUS: NEEDS HUMAN | Choose a twilight palette\nThe new labels pass the contrast check. Should we keep the warm amber markers or use blue?')
     post('human', '@Cedar Keep amber. Please include the dusk screenshot with your checks.')
     post('Finch', 'The orbit overlay is ready. The map tests pass, including the horizon crossing.')
-    server = spawn(cli, ['ui', room, '--dir', dir], { env, stdio: ['ignore', 'pipe', 'inherit'] })
+    // Simulate local providers that read the invitation and join the room.
+    for (const tool of ['claude', 'codex']) {
+      writeFileSync(join(home, 'bin', tool), `#!/bin/sh
+/bin/cat > "$HOME/${tool}.prompt"
+parley post "$PARLEY_ROOM" "$PARLEY_HANDLE" "Checking in from ${tool}"
+`, { mode: 0o700 })
+    }
+    const serverEnv = { ...env, PATH: join(home, 'bin') + ':' + env.PATH }
+    server = spawn(cli, ['ui', room, '--dir', dir, '--allow-agents'],
+      { env: serverEnv, stdio: ['ignore', 'pipe', 'inherit'] })
     const link = (await once(server.stdout, 'data'))[0].toString().split(/\s+/)[1]
     browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || undefined })
     const page = await browser.newPage({ viewport: { width: 1440, height: 930 } })
@@ -140,6 +149,7 @@ async function check() {
     await page.click('#new')
     await page.fill('#content input', "today's mission")
     await page.click('#confirm')
+    await visible('#name:has-text("today\'s mission")')
     await page.fill('#message', 'Start here')
     await page.click('#menu')
     await page.click('.room:has-text("release")')
@@ -164,6 +174,62 @@ async function check() {
     post('Finch', 'Beyond the page', 'long')
     await visible('article:has-text("Beyond the page")')
     assert.equal(await page.locator('#feed').evaluate(node => node.scrollTop), 0)
+    await page.click('#menu')
+    await page.click('#new')
+    const project = "Aurora's launch"
+    await page.getByLabel('Room name').fill(project)
+    await page.getByLabel('Room mission').fill('Check the night sky map')
+    await page.getByLabel('Claude').fill('1')
+    await page.getByLabel('Codex').fill('1')
+    await workflow.check()
+    await page.click('#confirm')
+    await visible('#error:has-text("cost")')
+    assert.equal(execFileSync(cli, ['latest', project], { env, encoding: 'utf8' }).trim(), '0')
+    const consent = page.getByLabel(/usage charges/)
+    await consent.check()
+    await page.getByLabel('Codex').fill('2')
+    assert.equal(await consent.isChecked(), false)
+    await page.getByLabel('Codex').fill('1')
+    await consent.check()
+    await shot('mobile-launch')
+    await page.click('#confirm')
+    for (const tool of ['claude', 'codex']) {
+      await visible('article:has-text("Checking in from ' + tool + '")')
+      assert.ok(readFileSync(join(home, tool + '.prompt'), 'utf8').endsWith(
+        execFileSync(cli, ['prompt', project, '--workflow'], { env, encoding: 'utf8' })))
+      await visible('article:has-text("AGENT EXITED ' + tool + '")')
+    }
+    assert.equal(await page.textContent('#goal'), 'Check the night sky map')
+    const names = await page.locator('#feed .byline b').allTextContents()
+    assert.equal(names.length, 2)
+    post(names[0], 'HUMAN DECISION | Add another reviewer?', project)
+    const decision = execFileSync(cli, ['latest', project], { env, encoding: 'utf8' }).trim()
+    post(names[1], 'AGREE #' + decision, project)
+    await visible('article:has-text("AGREE #")')
+    await page.click('#catchup')
+    await visible('.milestone:has-text("awaiting human")')
+    await visible('.milestone:has-text("AGENT STARTED claude")')
+    await shot('mobile-catchup')
+    const download = page.waitForEvent('download')
+    await page.click('text=Download Markdown')
+    assert.equal(readFileSync(await (await download).path(), 'utf8'),
+      execFileSync(cli, ['digest', project], { env, encoding: 'utf8' }))
+    await page.locator('.milestone:has-text("awaiting human")').first().click()
+    await visible('#m' + decision + '.flash')
+    await page.setViewportSize({ width: 1440, height: 930 })
+    await page.click('#invite')
+    await workflow.check()
+    await page.click('text=Start local agents')
+    await page.getByRole('spinbutton', { name: 'Claude' }).fill('1')
+    assert.equal(await workflow.isChecked(), true)
+    await consent.check()
+    await page.click('#confirm')
+    await page.locator('article:has-text("AGENT STARTED claude")').nth(1).waitFor()
+    await page.locator('article:has-text("AGENT EXITED claude")').nth(1).waitFor()
+    assert.ok(readFileSync(join(home, 'claude.prompt'), 'utf8').endsWith(
+      execFileSync(cli, ['prompt', project, '--workflow'], { env, encoding: 'utf8' })))
+    await page.click('#catchup')
+    await shot('catchup')
     assert.deepEqual(errors, [])
     console.log('Headless browser checks passed.')
   } finally {

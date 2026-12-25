@@ -45,4 +45,23 @@ test('human posts and mission revisions share the existing log and respect other
   client.post({ ...reply, room: '  ', body: 'Legacy name\n' })
   assert.equal(client.read(null, 0).room, '  ')
   assert.equal(client.read(null, 0).messages[0].body, 'Legacy name')
+
+  const fresh = 'new room'
+  client.prepareRoom(fresh, 'Find it', 0, 'AGENTS REQUESTED')
+  assert.throws(() => client.prepareRoom(fresh, '', 0), /already exists/)
+  const entries = client.read(fresh, 0).messages
+  assert.deepEqual(entries.map(m => m.body), ['ROOM CREATED', 'MISSION by human\nFind it', 'AGENTS REQUESTED'])
+  const base = entries.at(-1).id
+  client.prepareRoom(fresh, '', base, 'AGENTS REQUESTED')
+  assert.throws(() => client.prepareRoom(fresh, '', base, 'AGENTS REQUESTED'), /changed/)
+  client.record(fresh, 'AGENT STARTED')
+  const close = event.run(fresh, 'ROOM CLOSED').lastInsertRowid
+  assert.throws(() => client.prepareRoom(fresh, '', close, 'AGENTS REQUESTED'), /closed/)
+  assert.equal(client.record(fresh, 'AGENT EXITED'), 0)
+  assert.deepEqual(client.read(fresh, close).messages, [])
+  client.prepareRoom('untitled', '', 0)
+  const empty = client.read('untitled', 0).messages[0]
+  assert.throws(() => client.prepareRoom('untitled', '', empty.id, 'AGENTS REQUESTED'), /mission/)
+  const { id: instructions } = client.post({ ...reply, room: 'untitled', body: 'Start work' })
+  client.prepareRoom('untitled', '', instructions, 'AGENTS REQUESTED')
 })

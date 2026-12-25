@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { spawn, execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +13,9 @@ test('loopback API interleaves CLI traffic and rejects foreign or stale writes',
   const cwd = fileURLToPath(new URL('../', import.meta.url))
   const cli = (...args) => execFileSync('./parley', args, { env, cwd, encoding: 'utf8' })
   execFileSync('./setup.sh', { env, cwd })
+  for (const tool of ['claude', 'codex'])
+    writeFileSync(join(home, 'bin', tool), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
+  env.PATH = join(home, 'bin') + ':' + env.PATH
   const room = "one's room"
   const child = spawn(process.execPath, ['ui/server.mjs', room, '--dir', home],
     { cwd, env, stdio: ['ignore', 'pipe', 'inherit'] })
@@ -46,4 +49,17 @@ test('loopback API interleaves CLI traffic and rejects foreign or stale writes',
   cli('close', room)
   assert.equal((await post({ room, type: 'message', body: 'Late' })).status, 409)
   assert.equal((await get('/state')).rooms[0].closed, 1)
+  const create = (data, extra) => fetch(link.origin + '/create', {
+    method: 'POST', headers: { ...headers, origin: link.origin, ...extra }, body: JSON.stringify(data)
+  })
+  const start = { room: 'New', goal: 'Aim', claude: 1, confirmed: true }
+  assert.equal((await create(start, { authorization: '' })).status, 403)
+  assert.equal((await create(start, { origin: 'https://example.org' })).status, 403)
+  assert.equal((await create(start)).status, 403)
+  for (const count of [-1, 0.5, '1', 7])
+    assert.equal((await create({ ...start, claude: count })).status, 400)
+  assert.equal(cli('latest', start.room).trim(), '0')
+  assert.equal((await create({ room: start.room })).status, 200)
+  assert.equal((await create({ room: start.room })).status, 409)
+  assert.match(cli('read', start.room), /ROOM CREATED/)
 })
