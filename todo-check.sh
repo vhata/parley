@@ -7,7 +7,8 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 check() {
-  awk '
+  # Bytes, so a no-break space is two known characters in any locale.
+  LC_ALL=C awk '
     function fail(message) { printf "%s:%d: %s\n", FILENAME, NR, message > "/dev/stderr"; bad = 1 }
     function finish() {
       if (id == "") return
@@ -25,11 +26,13 @@ check() {
       if (seen[section]++) fail("section appears twice")
       next
     }
+    # A no-break space or a control character is as blank as a space.
+    { flat = $0; gsub(/\302\240|[\001-\037\177]/, " ", flat) }
     /^- / {
       finish()
       entry = 1
       if (section == "") { fail("entry before the first section"); next }
-      if ($0 !~ /^- `[a-z0-9]+(-[a-z0-9]+)*`: \*\*[^*]*[^* \t][^*]*\*\*/) { fail("entry must start with - `kebab-id`: **Outcome.**"); next }
+      if (flat !~ /^- `[a-z0-9]+(-[a-z0-9]+)*`: \*\*[^*]*[^* ][^*]*\*\*/) { fail("entry must start with - `kebab-id`: **Outcome.**"); next }
       id = $0; sub(/^- `/, "", id); sub(/`.*$/, "", id)
       if (ids[id]++) fail("duplicate id " id)
       source = acceptance = blocked = 0
@@ -41,9 +44,10 @@ check() {
     !entry { fail("line belongs to no entry"); next }
     !/^  / { fail("indent lines under an entry with at least two spaces"); next }
     /^[ \t]+[-*+] `[^`]*`:/ { fail("an entry starts at the margin"); next }
-    # A reserved field in any other spelling would slip past the rules below.
-    tolower($0) ~ /^[ \t]*([-*+][ \t]*)?(source|acceptance|blocked[ \t]+by)[ \t]*:/ {
-      if ($0 !~ /^  - (Source|Acceptance|Blocked by): [ \t]*[^ \t]/) { fail("write the field as two spaces, then - Name: value"); next }
+    # A reserved field in any other spelling would slip past the rules
+    # below: behind another list marker, in a quote or in emphasis.
+    tolower(flat) ~ /^[ >*+_-]*([0-9]+[.)][ >*+_-]*)?(source|acceptance|blocked +by)[ *_]*:/ {
+      if ($0 !~ /^  - (Source|Acceptance|Blocked by): / || flat !~ /^  - [A-Za-z ]+: +[^ ]/) { fail("write the field as two spaces, then - Name: value"); next }
     }
     /^  - Source: / { source = 1 }
     /^  - Acceptance: / { acceptance = 1 }
@@ -122,6 +126,19 @@ stray
   - Blocked by: someone"
 ready=$'## Blocked\n## Ready\n'"$good"$'\n'
 try 'blocker indented four spaces' fail "$ready"$'    - Blocked by: someone'
+nbsp=$'\xc2\xa0'
+try 'blocker in a numbered list' fail "$ready"$'  1. Blocked by: someone'
+try 'blocker in a parenthesised list' fail "$ready"$'  1) Blocked by: someone'
+try 'blocker in a quote' fail "$ready"$'  > - Blocked by: someone'
+try 'blocker with a bold name' fail "$ready"$'  - **Blocked by**: someone'
+try 'blocker with an underlined name' fail "$ready"$'  - _Blocked by:_ someone'
+try 'blocker after a no-break space' fail "$ready  -${nbsp}Blocked by: someone"
+try 'blocker with a no-break space in its name' fail "$ready  - Blocked${nbsp}by: someone"
+try 'source of a no-break space' fail $'## Blocked\n## Ready\n- `x`: **Do it.**\n  - Source: '"$nbsp"$'\n  - Acceptance: done'
+try 'source of a form feed' fail $'## Blocked\n## Ready\n- `x`: **Do it.**\n  - Source: \f\n  - Acceptance: done'
+try 'acceptance of a carriage return' fail $'## Blocked\n## Ready\n- `x`: **Do it.**\n  - Source: here\n  - Acceptance: \r'
+try 'no-break space as outcome' fail $'## Blocked\n## Ready\n- `x`: **'"$nbsp"$'**\n  - Source: here\n  - Acceptance: done'
+try 'evidence that mentions a field' pass "$ready"$'  The source: of this was a review.\n  - See the acceptance: tests in test.sh'
 try 'blocker with a tab after the colon' fail "$ready"$'  - Blocked by:\tsomeone'
 try 'blocker indented with a tab' fail "$ready"$'\t- Blocked by: someone'
 try 'blocker in lower case' fail "$ready"$'  - blocked by: someone'
