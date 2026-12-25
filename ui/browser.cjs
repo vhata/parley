@@ -233,7 +233,7 @@ parley post "$PARLEY_ROOM" "$PARLEY_HANDLE" "Checking in from ${tool}"
     await page.keyboard.press('Escape')
     const command = '/private/tmp/example-parley-checkout/parley digest parley'
     const block = '  echo "`date` @Cedar #12"\n\n\tcat <file>  '
-    post('Scout', 'Try `' + command + '`, @Cedar. See #12.\n```sh\n' + block + '\n```\nDone.', project)
+    post('Scout', 'STATUS: REVIEWING | Commands\nTry `' + command + '`, @Cedar. See #12.\n```sh\n' + block + '\n```\nDone.', project)
     const example = page.locator('article').filter({ hasText: command })
     const copies = example.getByRole('button', { name: 'Copy code' })
     await copies.last().waitFor()

@@ -440,7 +440,8 @@ function messageNode(msg) {
     reply.setAttribute('aria-label', reply.title)
     head.append(reply)
   }
-  const content = report ? [report.detail, ...body.split('\n').slice(1)].filter(Boolean).join('\n') : body
+  // Only strip the status header. Blank lines inside a snippet are content.
+  const content = report ? [report.detail, body.split('\n').slice(1).join('\n')].filter(Boolean).join('\n') : body
   const column = el('div')
   column.append(head, messageBody(content))
   article.append(avatar(sender), column)
