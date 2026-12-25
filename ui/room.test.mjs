@@ -22,6 +22,45 @@ function fixture(t) {
 
 const team = { claude: 1, codex: 2 }
 
+test('a decision click replays the full room under the write lock and records only a pending choice', t => {
+  const { db, client, path } = fixture(t)
+  const other = openRooms(path)
+  t.after(() => other.close())
+  const room = 'design'
+  const insert = db.prepare('INSERT INTO msgs(room, sender, body) VALUES (?, ?, ?)')
+  const add = (sender, body) => insert.run(room, sender, body).lastInsertRowid
+  const decide = id => client.decide({ room, id, choice: 'APPROVE' })
+  const stale = id => assert.throws(() => decide(id), { status: 409 })
+  const first = add('Pip', 'DECISION | Start here')
+  // A solo agent is stalled. Unrelated chat must not invalidate the card.
+  for (let i = 0; i < 201; i++) add('human', 'Still here')
+  const result = decide(first)
+  assert.equal(client.read(room, result.id - 1).messages[0].body, 'APPROVE #' + first)
+  stale(first)
+  const pending = add('Pip', 'HUMAN DECISION | Invite more agents?')
+  add('Moss', 'Here')
+  stale(pending) // A second agent can now vote.
+  const carried = add('Pip', 'DECISION | Continue?')
+  add('Moss', 'AGREE #' + carried)
+  stale(carried)
+  const rejected = add('Pip', 'HUMAN DECISION | Launch?')
+  add('Moss', 'OBJECT #' + rejected)
+  stale(rejected)
+  add('Moss', 'AGREE #' + pending)
+  const guest = client.invite(room)
+  other.invite(room, guest.handle)
+  assert.throws(() => client.decide({ room, id: pending, choice: 'DECLINE' }, guest), { status: 403 })
+  add('@parley', 'ROOM CLOSED')
+  stale(pending)
+  add('@parley', 'ROOM ARCHIVED')
+  stale(pending)
+  add('@parley', 'ROOM REOPENED')
+  const revision = other.post({ room, type: 'mission', body: 'New direction', base: 0 })
+  stale(pending)
+  stale(revision.id)
+  assert.deepEqual(client.read(room, revision.id).messages, [])
+})
+
 test('guest invitations reserve fresh room handles across writers and respect room locks', t => {
   const { db, client, path } = fixture(t)
   const other = openRooms(path)

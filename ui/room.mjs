@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { digest } from './decisions.mjs'
 
 export class InputError extends Error {
   constructor(message, status = 400) {
@@ -76,7 +77,7 @@ export function openRooms(path) {
   ) SELECT room, latest, event IN ${locked} AS closed, event = 'ROOM ARCHIVED' AS archived
     FROM rooms ORDER BY latest DESC`)
   const messages = db.prepare(`SELECT id, sender, body, ts FROM msgs
-    WHERE room = ? AND id > ? ORDER BY id LIMIT 200`)
+    WHERE room = ? AND id > ? ORDER BY id LIMIT ?`)
   const version = db.prepare(`SELECT coalesce(max(id), 0) AS id FROM msgs
     WHERE room = ? AND ${mission}`)
   const history = db.prepare(`SELECT sender, CASE WHEN sender = '@parley' THEN body END AS event
@@ -197,7 +198,22 @@ export function openRooms(path) {
       if (!Number.isSafeInteger(after) || after < 0) throw new InputError('Invalid cursor.')
       const rooms = list.all()
       room = validateRoom(room ?? defaultRoom(rooms))
-      return { rooms, room, messages: messages.all(room, after) }
+      return { rooms, room, messages: messages.all(room, after, 200) }
+    },
+    decide({ room, id, choice }, guest) {
+      if (!Number.isSafeInteger(id) || id <= 0 || !['APPROVE', 'DECLINE'].includes(choice))
+        throw new InputError('Choose a decision to approve or decline.')
+      return write(room, guest, actor => {
+        // Replay every page while holding the write lock. A vote, a new
+        // mission or another click may have retired the displayed request.
+        const report = digest(messages.all(room, 0, -1))
+        if (!report.access.includes(actor)) throw new InputError('You cannot decide for this room.', 403)
+        if (!report.pending.some(item => item.id === id))
+          throw new InputError('This decision is no longer pending. Open Catch up again.', 409)
+        const result = append.run(room, actor, choice + ' #' + id, room)
+        if (!result.changes) throw new InputError('This room is closed.', 409)
+        return { id: result.lastInsertRowid }
+      })
     },
     post({ room, type, body, base }, guest) {
       if (typeof body !== 'string' || !body.trim() || body.includes('\0'))

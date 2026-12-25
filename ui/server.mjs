@@ -177,6 +177,8 @@ async function serve(req, res) {
       data = db.transition(pathname.slice(1), body, guest)
     } else if (req.method === 'POST' && (pathname === '/rename' || pathname === '/avatar')) {
       data = await profile(pathname, body, guest?.handle)
+    } else if (req.method === 'POST' && pathname === '/decide') {
+      data = db.decide(body, guest)
     } else if (req.method === 'POST' && pathname === '/post') {
       data = db.post(body, guest)
     } else {

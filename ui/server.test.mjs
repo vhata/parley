@@ -54,6 +54,45 @@ function request(link, path, body, origin = link.origin) {
   return fetch(link.origin + path, { method: body ? 'POST' : 'GET', headers, body: JSON.stringify(body) })
 }
 
+async function secondUI(t, room, cwd, env) {
+  const second = spawn(process.execPath, ['ui/server.mjs', room], { cwd, env, stdio: ['ignore', 'pipe', 'inherit'] })
+  t.after(async () => { if (second.kill()) await once(second, 'exit') })
+  return readLink(second)
+}
+
+test('decision clicks authenticate the actor and room and accept only the first answer across servers', async t => {
+  const { cli, room, link, get, cwd, env } = await startUI(t, '--guest-port', '0')
+  const ask = () => {
+    cli('post', room, 'Pip', 'HUMAN DECISION | Start more agents?')
+    const id = Number(cli('latest', room))
+    cli('post', room, 'Moss', 'AGREE #' + id)
+    return { room, id, choice: 'APPROVE' }
+  }
+  const first = ask()
+  const { handle, link: url } = await (await request(link, '/invite', { room })).json()
+  const guest = new URL(url)
+  const decide = (who, data) => request(who, '/decide', data)
+  for (const fields of [{ id: 0 }, { id: '1' }, { id: 1.5 }, { choice: 'APPROVE\nDECLINE #2' }, { choice: ['APPROVE'] }])
+    assert.equal((await decide(link, { ...first, ...fields })).status, 400)
+  assert.equal((await request(link, '/decide', first, guest.origin)).status, 403)
+  assert.equal((await decide(guest, { ...first, room: 'other' })).status, 403)
+  assert.equal((await decide(link, { ...first, room: 'other' })).status, 409)
+  const response = await decide(guest, { ...first, sender: 'human', body: 'Other text' })
+  assert.equal(response.status, 200)
+  const { id } = await response.json()
+  const last = (await get('/state')).messages.at(-1)
+  assert.deepEqual([last.id, last.sender, last.body], [id, handle, 'APPROVE #' + first.id])
+  const peer = await secondUI(t, room, cwd, env)
+  const second = ask()
+  const results = await Promise.all([decide(link, second), decide(peer, { ...second, choice: 'DECLINE' })])
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409])
+  const answers = (await get('/state')).messages.filter(m => m.sender === 'human')
+  assert.deepEqual(answers.map(m => m.body), [(results[0].ok ? 'APPROVE #' : 'DECLINE #') + second.id])
+  const third = ask()
+  cli('post', room, 'human', 'DECLINE #' + third.id)
+  assert.equal((await decide(guest, third)).status, 409)
+})
+
 test('personal links grant host powers in one room, always as their own handle', async t => {
   const { cli, room, get, link, post } = await startUI(t, '--allow-agents')
   const other = 'private'
@@ -213,9 +252,7 @@ test('only historical guest handles can be reissued, replacing earlier links acr
   assert.equal((await request(guest, '/post', { room, type: 'message', body: 'Hello' })).status, 200)
   assert.equal((await request(guest, '/rename', { room, name: 'Ren' })).status, 200)
 
-  const second = spawn(process.execPath, ['ui/server.mjs', room], { cwd, env, stdio: ['ignore', 'pipe', 'inherit'] })
-  t.after(async () => { if (second.kill()) await once(second, 'exit') })
-  const host = await readLink(second)
+  const host = await secondUI(t, room, cwd, env)
   const next = await (await request(host, '/invite', identity)).json()
   assert.equal(next.handle, first.handle)
   const fresh = new URL(next.link)
