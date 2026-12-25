@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { accessSync, constants, realpathSync } from 'node:fs'
-import { delimiter, isAbsolute, join, resolve } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { delimiter, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { absolutePathEntries, executable } from './workspace.mjs'
 
 const checkout = fileURLToPath(new URL('../', import.meta.url))
 
@@ -13,16 +14,6 @@ const repositoryOverrides = [
   'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
   'GIT_QUARANTINE_PATH', 'GIT_GRAFT_FILE', 'GIT_SHALLOW_FILE', 'GIT_REPLACE_REF_BASE', 'GIT_NAMESPACE'
 ]
-
-// Resolve providers from the operator's PATH before changing directory or
-// adding the checkout. A relative entry could name code in the project.
-function executable(kind, dirs) {
-  for (const dir of dirs) {
-    const file = join(dir, kind)
-    try { accessSync(file, constants.X_OK) } catch { continue }
-    return file
-  }
-}
 
 function codexArgs(db) {
   // SQLite also writes journal files beside the database. Never extend
@@ -40,7 +31,7 @@ export async function launchAgents({ room, dir, prompt, claude, codex, record })
   if (![claude, codex].every(n => Number.isInteger(n) && n >= 0) || claude + codex > 6)
     throw new RangeError('Choose up to six agents.')
   const db = resolve(process.env.PARLEY_DB)
-  const dirs = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute)
+  const dirs = absolutePathEntries()
   const env = { ...process.env, PARLEY_DB: db, PARLEY_ROOM: room,
     PATH: [checkout, ...dirs].join(delimiter) }
   for (const key of repositoryOverrides) delete env[key]

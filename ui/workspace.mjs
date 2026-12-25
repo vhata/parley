@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
+import { accessSync, constants, statSync } from 'node:fs';
 import { opendir, realpath } from 'node:fs/promises';
-import { basename, join, relative } from 'node:path';
+import { basename, delimiter, isAbsolute, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -44,12 +45,34 @@ async function tree(dir, result, warnings) {
   flatten(queue[0]);
 }
 
+// Resolve Git and providers before changing directory. Relative and empty
+// PATH entries would otherwise be interpreted inside the watched project.
+export function absolutePathEntries() {
+  return (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
+}
+
+export function executable(name, dirs) {
+  for (const dir of dirs) {
+    const file = join(dir, name);
+    try {
+      // Follow installed symlinks, but skip directories with search permission.
+      if (!statSync(file).isFile()) continue;
+      accessSync(file, constants.X_OK);
+      return file;
+    } catch { continue; }
+  }
+}
+
 function gitAt(cwd) {
+  const dirs = absolutePathEntries();
+  const command = executable('git', dirs);
+  if (!command) return;
   // Repository selection belongs to --dir, even when launched from a Git hook.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+  env.PATH = dirs.join(delimiter);
   Object.assign(env, { LC_ALL: 'C', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_NO_REPLACE_OBJECTS: '1' });
   return async (...args) => {
-    const { stdout } = await run('git', [
+    const { stdout } = await run(command, [
       '--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'color.ui=false', ...args,
     ], { cwd, env, timeout: 4000, maxBuffer: 2 ** 21 });
     return stdout;
@@ -77,6 +100,10 @@ async function history(git, head) {
 
 async function repository(dir, result, warnings) {
   const git = gitAt(dir);
+  if (!git) {
+    warnings.add('Git information unavailable.');
+    return;
+  }
   let root;
   try {
     root = (await git('rev-parse', '--show-toplevel')).replace(/\n$/, '');

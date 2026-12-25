@@ -37,6 +37,27 @@ test('directory preview descends through real directories only and bounds the re
   assert.match(large.warning, /partial directory/);
 });
 
+test('workspace Git requires an absolute PATH entry and keeps the file preview without one', async t => {
+  const { dir, git, temp } = fixture(t);
+  git('init', '-q', '-b', 'chosen');
+  writeFileSync(join(dir, 'notes'), '');
+  const bin = join(temp, 'bin');
+  mkdirSync(bin);
+  const command = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  symlinkSync(command, join(bin, 'git'));
+  const original = process.env;
+  t.after(() => { process.env = original; });
+  process.env = { HOME: temp, PATH: '../bin' };
+  const files = await workspace(dir);
+  assert.equal(files.branch, null);
+  assert.equal(files.warning, 'Git information unavailable.');
+  assert.deepEqual(files.entries, [{ path: 'notes', directory: false }]);
+  delete process.env.PATH;
+  assert.equal((await workspace(dir)).branch, null);
+  process.env.PATH = ':./tools:' + bin;
+  assert.equal((await workspace(dir)).branch, 'chosen');
+});
+
 test('unborn branch and nested paths including newlines are scoped to the requested directory', async t => {
   const { dir, git } = fixture(t);
   git('init', '-q', '-b', 'main');

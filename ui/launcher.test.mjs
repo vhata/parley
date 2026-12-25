@@ -133,6 +133,21 @@ test('a relative PATH entry cannot supply an agent from the watched project', as
   assert.equal(readFileSync(join(process.env.HOME, handle + '.args'), 'utf8').split('\n')[0], join(bin, 'codex'))
 })
 
+test('provider lookup skips directories and non-executable files before a valid command', async t => {
+  const { home, bin, options, stub, events, waitForExits } = fixture(t)
+  const first = join(home, 'first')
+  const second = join(home, 'second')
+  mkdirSync(join(first, 'claude'), { recursive: true })
+  mkdirSync(second)
+  writeFileSync(join(second, 'claude'), '', { mode: 0o600 })
+  stub('claude')
+  process.env.PATH = [first, second, bin].join(':')
+  assert.deepEqual(await launchAgents({ ...options, claude: 1 }), { started: 1, failed: 0 })
+  await waitForExits(1)
+  const handle = events[0].split(' ')[3]
+  assert.equal(readFileSync(join(home, handle + '.args'), 'utf8').split('\n')[0], join(bin, 'claude'))
+})
+
 test('custom and symlinked data directories never get extra Codex write access', async t => {
   const { home, data, db, options, stub, events, waitForExits } = fixture(t)
   stub('codex')
