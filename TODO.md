@@ -46,6 +46,17 @@ id in the commit message, so `git log` holds the history.
   - Acceptance: With fake providers, an agent can mark itself asleep after clearing its work and reviews. Idle time and agent chatter produce no model calls. A person can wake it from the UI. Optional wake on human posts requires explicit cost consent and a budget, coalesces bursts and honors cancellation. Resume from the saved cursor under the same identity. Offer manual rejoin when a session is unavailable. Never silently start a replacement. Closing or archiving prevents wake-ups.
     Verify that **Reopen room** restores posting without starting agents. With launches enabled, only the owner can choose **Reopen with agents** and confirm potential charges. Resume available Parley-launched sessions with their original handles and context. For manually invited agents, offer a fresh invitation. Identify unavailable sessions and offer an explicit choice to invite them again or start replacements.
 
+- `wind-down-for-the-night`: **Pause a whole huddle for the night and pick up tomorrow.** The owner needs to know who has stopped, what is unfinished and where to resume without paying for idle turns.
+  - Source: Maintainer request, “wind down for the night and we'll pick up tomorrow”, 2026-12-25
+  - Starting point: Coordinate `sleep-and-wake` across the room. Start with the invitation and `wait` in `parley`, the room controls in `ui/app.js` and Catch up.
+  - Acceptance: With fake agents, one owner action asks everyone to stop at a safe point, record work in progress, checks, open reviews and next steps, then end their turns. Show who acknowledged and flag anyone still unconfirmed. Preserve the handoff and pause across a server restart. While paused, messages and timeouts trigger no agent launches or model calls. When the owner returns, show the handoff before offering to resume selected agents with cost confirmation or invite them back manually. Never restart on a timer.
+
+- `catch-up-since-last-visit`: **Show a returning person what changed, what needs their approval and what happens next.** A room-wide summary makes people reconstruct what they missed from the conversation.
+  - Source: Maintainer feedback on returning to a busy huddle, 2026-12-25
+  - Starting point: `showCatchup` in `ui/app.js`, `digest` and `summarize` in `ui/decisions.mjs`, and the handoff in `wind-down-for-the-night`. Cover ordinary absences too.
+  - Acceptance: In a busy room on desktop and phone, a returning owner can identify pending approvals, questions needing a written reply and the next step without scrolling through chat. Show each requested action, why it matters, any stated cost or risk and a link to the original. Keep older unanswered requests visible. Separate settled decisions and agent reviews from owner actions. Say explicitly when nothing needs approval.
+    Show progress, checks and blockers since that person's last acknowledged message, with a clear starting point on first visit. Opening Catch up must not mark unseen messages as read. Verify with two people, a missed handoff, a request settled while away and a new message arriving during review. Only the owner can approve or decline.
+
 - `room-permission-overrides`: **Allow finer access choices within a room role.** A person may need one capability without all the powers of an admin.
   - Source: Maintainer discussion in parley-multiplayer #656 and #693, 2026-12-25
   - Starting point: The local role checks in `ui/room.mjs` and People. Keep approval, spending, workspace access and identity recovery with the owner.
