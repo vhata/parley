@@ -6,6 +6,7 @@ import { parseArgs, promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { InputError, openRooms, validateRoom } from './room.mjs'
+import { loopbackOrigin } from './loopback.mjs'
 
 const usage = 'Usage: parley ui [ROOM] [--dir PATH] [--port 0..65535] [--allow-agents]'
 function fail(error) {
@@ -143,7 +144,7 @@ const server = createServer(async (req, res) => {
 
 server.on('error', fail)
 server.listen(port, '127.0.0.1', () => {
-  origin = 'http://127.0.0.1:' + server.address().port
+  origin = loopbackOrigin(server.address().port)
   console.log(`Open ${origin}/#${token}\nKeep this local link private. Press Ctrl+C to stop.`)
 })
 

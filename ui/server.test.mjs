@@ -2,33 +2,52 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { spawn, execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { get as httpGet } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
+import fakeProviders from './fake-providers.cjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loopbackOrigin } from './loopback.mjs'
 
-test('loopback API interleaves CLI traffic and rejects foreign or stale writes', { timeout: 12000 }, async t => {
-  const home = mkdtempSync(join(tmpdir(), 'parley-http-'))
-  const env = { ...process.env, HOME: home, PARLEY_DB: join(home, '.local/share/parley/parley.db') }
+test('the UI accepts the browser origin with or without a default HTTP port', () => {
+  assert.equal(loopbackOrigin(80), 'http://127.0.0.1')
+  assert.equal(loopbackOrigin(8123), 'http://127.0.0.1:8123')
+})
+
+async function startUI(t, ...options) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'parley-http-')))
+  let child
+  t.after(async () => {
+    if (child?.kill()) await once(child, 'exit')
+    rmSync(home, { recursive: true })
+  })
+  const env = { PATH: process.env.PATH, HOME: home, PARLEY_DB: join(home, '.local/share/parley/parley.db') }
   const cwd = fileURLToPath(new URL('../', import.meta.url))
   const cli = (...args) => execFileSync('./parley', args, { env, cwd, encoding: 'utf8' })
   execFileSync('./setup.sh', { env, cwd })
-  for (const tool of ['claude', 'codex'])
-    writeFileSync(join(home, 'bin', tool), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
-  env.PATH = join(home, 'bin') + ':' + env.PATH
   const room = "one's room"
-  const child = spawn(process.execPath, ['ui/server.mjs', room, '--dir', home],
-    { cwd, env, stdio: ['ignore', 'pipe', 'inherit'] })
-  t.after(async () => {
-    if (child.kill()) await once(child, 'exit')
-    rmSync(home, { recursive: true })
-  })
+  child = spawn(process.execPath, ['ui/server.mjs', room, '--dir', home, ...options],
+    { cwd, env: fakeProviders(env), stdio: ['ignore', 'pipe', 'inherit'] })
   const link = new URL((await once(child.stdout, 'data'))[0].toString().split(/\s+/)[1])
   const headers = { authorization: 'Bearer ' + link.hash.slice(1) }
   const get = path => fetch(link.origin + path, { headers }).then(r => r.json())
   const post = (data, extra) => fetch(link.origin + '/post',
     { method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(data) })
+  const create = (data, extra) => fetch(link.origin + '/create', {
+    method: 'POST', headers: { ...headers, origin: link.origin, ...extra }, body: JSON.stringify(data)
+  })
+  return { cli, env, cwd, room, link, headers, get, post, create }
+}
 
+test('loopback API interleaves CLI traffic and rejects foreign or stale writes', { timeout: 12000 }, async t => {
+  const { cli, env, cwd, room, link, headers, get, post, create } = await startUI(t)
+  // fetch supplies the URL's Host automatically. Use node:http to send a different one.
+  const requestWithHost = httpGet(link.origin + '/state', { headers: { ...headers, host: 'example.org' } })
+  const [response] = await once(requestWithHost, 'response')
+  response.resume()
+  assert.equal(response.statusCode, 403)
   assert.equal((await fetch(link.origin + '/state')).status, 403)
   assert.equal((await fetch(link.origin + '/server.mjs', { headers })).status, 404)
   assert.equal((await get('/state')).room, room)
@@ -49,9 +68,6 @@ test('loopback API interleaves CLI traffic and rejects foreign or stale writes',
   cli('close', room)
   assert.equal((await post({ room, type: 'message', body: 'Late' })).status, 409)
   assert.equal((await get('/state')).rooms[0].closed, 1)
-  const create = (data, extra) => fetch(link.origin + '/create', {
-    method: 'POST', headers: { ...headers, origin: link.origin, ...extra }, body: JSON.stringify(data)
-  })
   const start = { room: 'New', goal: 'Aim', claude: 1, confirmed: true }
   assert.equal((await create(start, { authorization: '' })).status, 403)
   assert.equal((await create(start, { origin: 'https://example.org' })).status, 403)
@@ -62,4 +78,25 @@ test('loopback API interleaves CLI traffic and rejects foreign or stale writes',
   assert.equal((await create({ room: start.room })).status, 200)
   assert.equal((await create({ room: start.room })).status, 409)
   assert.match(cli('read', start.room), /ROOM CREATED/)
+})
+
+test('only a confirmed same-origin creation starts the fake provider', { timeout: 12000 }, async t => {
+  const { cli, create, get } = await startUI(t, '--allow-agents')
+  const data = { room: 'new', goal: 'Check the fix', claude: 1, confirmed: true }
+  assert.equal((await create({ ...data, confirmed: false })).status, 403)
+  assert.equal((await create(data, { origin: '' })).status, 403)
+  assert.equal(cli('latest', data.room).trim(), '0')
+  const response = await create(data)
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { started: 1, failed: 0 })
+  assert.equal((await create(data)).status, 409)
+  for (let i = 0; i < 100; i++) {
+    const { messages } = await get('/state?room=new')
+    if (messages.some(m => m.body.startsWith('AGENT EXITED claude'))) {
+      assert.equal(messages.filter(m => m.body === 'Checking in from claude').length, 1)
+      return
+    }
+    await delay(30)
+  }
+  assert.fail('The fake provider did not exit')
 })
