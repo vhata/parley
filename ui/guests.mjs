@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { InputError, validateRoom } from './room.mjs'
-import { markerOf } from './decisions.mjs'
 
 const key = authorization => createHash('sha256').update(authorization).digest('hex')
 
@@ -22,20 +21,19 @@ export function guestAccess(db) {
   }
   return {
     handles,
-    invite({ room, handle }, origin) {
+    invite({ room, handle }, origin, issuer) {
       if (handle !== undefined && handles(room).includes(handle))
-        throw new InputError('That guest already has an active link. Revoke it first.', 409)
+        throw new InputError('That person already has an active link. Revoke it first.', 409)
       const token = randomBytes(32).toString('hex')
-      const guest = db.invite(room, handle)
+      const guest = db.invite(room, handle, issuer)
       active.set(key('Bearer ' + token), guest)
       return { handle: guest.handle, link: origin + '/#' + token }
     },
-    revoke({ room, handle }) {
+    revoke({ room, handle }, issuer) {
       validateRoom(room)
       for (const [id, guest] of active) {
         if (guest.room !== room || guest.handle !== handle || !lookup(id)) continue
-        // Closed rooms stay read-only, but the link must still stop working.
-        db.record(room, 'GUEST REMOVED ' + handle)
+        db.revoke(guest, issuer)
         active.delete(id)
         return {}
       }
@@ -47,23 +45,4 @@ export function guestAccess(db) {
       return guest
     }
   }
-}
-
-// Only these operations are available to a guest, even on a shared port.
-export function guestRequest(db, guest, path, params, body, profile) {
-  const { room, handle } = guest
-  if (!body && path === '/state' && (params.get('room') ?? room) === room) {
-    const data = db.read(room, Number(params.get('after')))
-    data.rooms = data.rooms.filter(item => item.room === room)
-    data.viewer = { handle, role: 'guest' }
-    return data
-  }
-  if (body?.room === room) {
-    if (path === '/rename' || path === '/avatar') return profile(path, body, handle)
-    if (path === '/post' && body.type === 'message' && typeof body.body === 'string') {
-      if (markerOf(body.body)) throw new InputError('Guests cannot vote, propose or approve.', 403)
-      return db.post(body, guest)
-    }
-  }
-  throw new InputError('This personal link only allows chat and profile changes in its room.', 403)
 }

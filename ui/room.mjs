@@ -85,41 +85,85 @@ export function openRooms(path) {
     SELECT ?, ?, ? WHERE ${roomEvent('?')} NOT IN ${locked}`)
   const invitation = db.prepare(`SELECT id FROM msgs WHERE room = ? AND sender = '@parley'
     AND body = 'GUEST INVITED ' || ? ORDER BY id DESC LIMIT 1`)
-  const currentInvite = ({ room, handle, id }) =>
-    Number.isSafeInteger(id) && invitation.get(room, handle)?.id === id
+  const lastAccess = db.prepare(`SELECT id, body FROM msgs WHERE room = ? AND sender = '@parley'
+    AND body IN ('GUEST INVITED ' || ?, 'GUEST REMOVED ' || ?) ORDER BY id DESC LIMIT 1`)
+  function currentInvite({ room, handle, id }) {
+    const last = lastAccess.get(room, handle, handle)
+    return last?.id === id && last?.body === 'GUEST INVITED ' + handle
+  }
+  const roomState = db.prepare(`SELECT ${roomEvent('?')} AS event`)
+  const event = db.prepare("INSERT INTO msgs (room, sender, body) VALUES (?, '@parley', ?)")
+  const instructions = db.prepare(`SELECT 1 FROM msgs WHERE room = ? AND (
+    sender = 'human' OR sender IN (SELECT substr(body, 15) FROM msgs
+      WHERE room = ? AND sender = '@parley' AND body GLOB 'GUEST INVITED *')
+    ) LIMIT 1`)
+
+  // Check the credential again under the same lock as the write. Another
+  // server could have issued a replacement while the request was in flight.
+  function write(room, guest, action) {
+    validateRoom(room)
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      if (guest && (guest.room !== room || !currentInvite(guest)))
+        throw new InputError('Open a current personal link for this room.', 403)
+      const result = action(guest?.handle ?? 'human')
+      db.exec('COMMIT')
+      return result
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
 
   return {
     currentInvite,
     // Reserve the handle before releasing the write lock. A revoked link
     // still owns its original history, including any replies addressed to it.
-    invite(room, handle) {
-      validateRoom(room)
-      db.exec('BEGIN IMMEDIATE')
-      try {
+    invite(room, handle, guest) {
+      return write(room, guest, actor => {
         if (!latest.get(room).id) throw new InputError('Invite someone to an existing room.', 409)
+        const verb = handle === undefined ? 'invited' : 'reissued'
         if (handle === undefined) {
           const taken = takenHandles(history.iterate(room))
           let n = 1
           while (taken.has('guest' + n)) n++
           handle = 'Guest' + n
-        } else if (typeof handle !== 'string' || !/^Guest[1-9]\d*$/.test(handle) || !invitation.get(room, handle)) {
+        } else if (handle === actor || typeof handle !== 'string' || !/^Guest[1-9]\d*$/.test(handle) || !invitation.get(room, handle)) {
           throw new InputError('Choose a previously invited guest from this room.', 409)
         }
         const result = append.run(room, '@parley', 'GUEST INVITED ' + handle, room)
         if (!result.changes) throw new InputError('This room is closed.', 409)
-        db.exec('COMMIT')
+        event.run(room, `@${actor} ${verb} ${handle}`)
         return { room, handle, id: result.lastInsertRowid }
-      } catch (error) {
-        db.exec('ROLLBACK')
-        throw error
-      }
+      })
+    },
+    revoke(target, guest) {
+      const { room, handle } = target
+      return write(room, guest, actor => {
+        if (!currentInvite(target)) throw new InputError('That link is no longer active.', 409)
+        // A closed room stays read-only. The server still drops the token.
+        if (append.run(room, '@parley', 'GUEST REMOVED ' + handle, room).changes)
+          event.run(room, `@${actor} revoked ${handle}`)
+      })
+    },
+    transition(action, { room, base }, guest) {
+      return write(room, guest, actor => {
+        const state = roomState.get(room).event
+        if (!base || latest.get(room).id !== base)
+          throw new InputError('The room changed. Review the latest messages and try again.', 409)
+        let verb
+        if (action === 'close' && (!state || state === 'ROOM REOPENED')) verb = 'closed'
+        else if (action === 'archive' && state === 'ROOM CLOSED') verb = 'archived'
+        else if (action === 'reopen' && (state === 'ROOM CLOSED' || state === 'ROOM ARCHIVED')) verb = 'reopened'
+        else throw new InputError('That action is unavailable in the current room state.', 409)
+        event.run(room, `@${actor} ${verb} the room`)
+        return { id: event.run(room, 'ROOM ' + verb.toUpperCase()).lastInsertRowid }
+      })
     },
     // Reserve a new name or a precise room snapshot before launching.
     // A repeated request can never start the same batch twice.
-    prepareRoom(room, goal, base, request) {
-      validateRoom(room)
-      db.exec('BEGIN IMMEDIATE')
-      try {
+    prepareRoom(room, goal, base, request, guest) {
+      return write(room, guest, actor => {
         const current = latest.get(room).id
         if (base === 0) {
           if (current) throw new InputError('That room already exists. Open it from the room list.', 409)
@@ -127,8 +171,7 @@ export function openRooms(path) {
           if (goal) append.run(room, '@parley', 'MISSION by human\n' + goal, room)
         } else if (!current || current !== base || !request) {
           throw new InputError('Room changed. Review the latest messages and reopen the launch form.', 409)
-        } else if (!version.get(room).id &&
-          !db.prepare("SELECT 1 FROM msgs WHERE room = ? AND sender = 'human' LIMIT 1").get(room)) {
+        } else if (!version.get(room).id && !instructions.get(room, room)) {
           throw new InputError('Set a mission or post instructions before starting agents.')
         }
         // Reserve the handles in the same transaction as the snapshot check.
@@ -139,16 +182,13 @@ export function openRooms(path) {
           if (![claude, codex].every(n => Number.isInteger(n) && n >= 0) || claude + codex > 6)
             throw new InputError('Choose up to six agents.')
           handles = pickHandles(history.iterate(room), claude + codex)
-          const event = `AGENTS REQUESTED · Claude ${claude} · Codex ${codex} · ${handles.join(' ')}`
-          if (!append.run(room, '@parley', event, room).changes)
+          const launch = `AGENTS REQUESTED · Claude ${claude} · Codex ${codex} · ${handles.join(' ')}`
+          if (guest) event.run(room, `@${actor} requested agents`)
+          if (!append.run(room, '@parley', launch, room).changes)
             throw new InputError('This room is closed.', 409)
         }
-        db.exec('COMMIT')
         return handles
-      } catch (error) {
-        db.exec('ROLLBACK')
-        throw error
-      }
+      })
     },
     record(room, event) {
       return append.run(room, '@parley', event, room).changes
@@ -160,7 +200,6 @@ export function openRooms(path) {
       return { rooms, room, messages: messages.all(room, after) }
     },
     post({ room, type, body, base }, guest) {
-      validateRoom(room)
       if (typeof body !== 'string' || !body.trim() || body.includes('\0'))
         throw new InputError('Enter a message or mission.')
       if (!['message', 'mission'].includes(type)) throw new InputError('Unknown post type.')
@@ -169,22 +208,15 @@ export function openRooms(path) {
 
       // Match the CLI event format. Serialize the version check with both
       // CLI and browser writers, even if the room has never been used.
-      db.exec('BEGIN IMMEDIATE')
-      try {
+      return write(room, guest, actor => {
         const edit = type === 'mission'
-        if (guest && (edit || guest.room !== room || !currentInvite(guest)))
-          throw new InputError('Open a current personal link for this room.', 403)
         if (edit && version.get(room).id !== base)
           throw new InputError('The mission changed. Review the new version before saving.', 409)
-        const result = append.run(room, edit ? '@parley' : guest?.handle ?? 'human',
-          edit ? 'MISSION by human\n' + body : body, room)
+        const result = append.run(room, edit ? '@parley' : actor,
+          edit ? 'MISSION by ' + actor + '\n' + body : body, room)
         if (!result.changes) throw new InputError('This room is closed.', 409)
-        db.exec('COMMIT')
         return { id: result.lastInsertRowid }
-      } catch (error) {
-        db.exec('ROLLBACK')
-        throw error
-      }
+      })
     },
     close() { db.close() }
   }

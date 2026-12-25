@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { InputError, openRooms, validateRoom } from './room.mjs'
 import { loopbackOrigin } from './loopback.mjs'
-import { guestAccess, guestRequest } from './guests.mjs'
+import { guestAccess } from './guests.mjs'
 
 const usage = 'Usage: parley ui [ROOM] [--dir PATH] [--port 0..65535] [--guest-port 0..65535] [--allow-agents]'
 function fail(error) {
@@ -101,8 +101,9 @@ async function profile(path, { room, name, avatar }, handle = 'human') {
   return {}
 }
 
-async function startRoom({ room, goal = '', claude = 0, codex = 0, workflow = false, confirmed, base = 0 }) {
+async function startRoom({ room, goal = '', claude = 0, codex = 0, workflow = false, confirmed, base = 0 }, guest, authorization) {
   validateRoom(room)
+  if (guest && !base) throw new InputError('This link cannot create a new room.', 403)
   if (!room.trim() || room.length > 120 || typeof goal !== 'string' || goal.includes('\0') || goal.length > 15000)
     throw new InputError('Use a room name up to 120 characters and a mission up to 15,000 characters.')
   if (![claude, codex, base].every(n => Number.isSafeInteger(n) && n >= 0) ||
@@ -117,7 +118,10 @@ async function startRoom({ room, goal = '', claude = 0, codex = 0, workflow = fa
   if (!base && !goal.trim()) throw new InputError('Set a mission for your agents.')
   const { launchAgents } = await import('./launcher.mjs')
   const prompt = await invitation(room, workflow)
-  const handles = db.prepareRoom(room, goal.trim(), base, { claude, codex })
+  // The prompt is built asynchronously. A room host may have revoked the
+  // link since we read the form, before reserving the actual launch.
+  if (guest) guests.authenticate(authorization)
+  const handles = db.prepareRoom(room, goal.trim(), base, { claude, codex }, guest)
   return launchAgents({ room, dir, claude, codex, handles, prompt, record: body => db.record(room, body) })
 }
 
@@ -139,37 +143,42 @@ async function serve(req, res) {
       res.setHeader('Content-Type', mime)
       return res.end(body)
     }
-    const host = origin === hostOrigin && req.headers.authorization === 'Bearer ' + token
-    const guest = !host && origin === guestOrigin && guests.authenticate(req.headers.authorization)
-    if (!host && !guest) throw new InputError('Open a current link for this port.', 403)
+    const authorization = req.headers.authorization
+    const dashboard = origin === hostOrigin && authorization === 'Bearer ' + token
+    if (!dashboard && origin !== guestOrigin) throw new InputError('Open a current link for this port.', 403)
+    const guest = dashboard ? undefined : guests.authenticate(authorization)
     if (req.method === 'POST' && (guest || pathname !== '/post') && req.headers.origin !== origin)
       throw new InputError('Open the local UI to make changes.', 403)
+    // The credential selects both the actor and the room. Every route
+    // below shares this check, including launches and room management.
+    const body = req.method === 'POST' ? await readPost(req) : undefined
+    if (body && guest) guests.authenticate(authorization)
+    const room = searchParams.get('room') ?? guest?.room
+    if (guest && (room !== guest.room || (body && body.room !== guest.room)))
+      throw new InputError('Open a personal link for that room.', 403)
     let data
-    if (guest) {
-      if (req.method !== 'GET' && req.method !== 'POST') throw new InputError('Forbidden', 403)
-      const body = req.method === 'POST' ? await readPost(req) : undefined
-      // The host may have revoked the link while the body was arriving.
-      if (body) guests.authenticate(req.headers.authorization)
-      data = await guestRequest(db, guest, pathname, searchParams, body, profile)
-    } else if (req.method === 'GET' && pathname === '/state') {
-      data = db.read(searchParams.get('room') ?? initial, Number(searchParams.get('after')))
-      data.viewer = { handle: 'human', role: 'host' }
+    if (req.method === 'GET' && pathname === '/state') {
+      data = db.read(room ?? initial, Number(searchParams.get('after')))
+      if (guest) data.rooms = data.rooms.filter(item => item.room === guest.room)
+      data.viewer = { handle: guest?.handle ?? 'human', role: 'host', scoped: Boolean(guest) }
       data.guests = guests.handles(data.room)
       if (allowAgents) data.launchDir = dir
     } else if (req.method === 'GET' && pathname === '/workspace') {
       data = await inspect()
     } else if (req.method === 'GET' && pathname === '/prompt') {
-      data = { prompt: await invitation(searchParams.get('room'), searchParams.get('workflow') === '1') }
+      data = { prompt: await invitation(room, searchParams.get('workflow') === '1') }
     } else if (req.method === 'POST' && pathname === '/create') {
-      data = await startRoom(await readPost(req))
+      data = await startRoom(body, guest, authorization)
     } else if (req.method === 'POST' && pathname === '/invite') {
-      data = guests.invite(await readPost(req), guestOrigin)
+      data = guests.invite(body, guestOrigin, guest)
     } else if (req.method === 'POST' && pathname === '/revoke') {
-      data = guests.revoke(await readPost(req))
+      data = guests.revoke(body, guest)
+    } else if (req.method === 'POST' && ['/close', '/archive', '/reopen'].includes(pathname)) {
+      data = db.transition(pathname.slice(1), body, guest)
     } else if (req.method === 'POST' && (pathname === '/rename' || pathname === '/avatar')) {
-      data = await profile(pathname, await readPost(req))
+      data = await profile(pathname, body, guest?.handle)
     } else if (req.method === 'POST' && pathname === '/post') {
-      data = db.post(await readPost(req))
+      data = db.post(body, guest)
     } else {
       throw new InputError('Not found', 404)
     }
