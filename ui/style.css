@@ -50,6 +50,26 @@ button:disabled {cursor:default;opacity:.48}
 .unread,#connection::before {display:inline-block;content:'';width:7px;height:7px;border-radius:50%;background:var(--mint);flex:none}
 .unread {margin-left:auto}
 footer {padding:18px 20px;border-top:1px solid var(--line);gap:12px}
+#people {margin:6px 10px 12px;justify-content:start;padding-left:12px}
+#myRole,.person small {color:var(--sub)}
+#me {padding:0;flex:none}
+#me:disabled {opacity:1}
+.pictures {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}
+.pictures button {font-size:21px;background:var(--soft);padding:7px 0}
+.pictures button[aria-pressed=true] {box-shadow:inset 0 0 0 2px var(--mint);background:#1e3739}
+.avatar.picture {font-size:21px}
+.laneName .avatar.picture {font-size:16px}
+@media(max-width:460px) {
+  .pictures {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+.person {padding:8px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.person b {overflow-wrap:anywhere}
+.person button {margin-left:auto;color:var(--mint);flex:none}
+.person button[aria-label^="Revoke"] {color:#ffaaa4}
+#createLink {margin-top:14px}
+#expired {grid-column:1/-1;align-self:center;text-align:center;padding:20px}
+body:not(.host) :is(#workspace,#new,#edit,#invite) {display:none}
+body.guest #members {max-height:none}
 .identity {min-width:0;flex:1}
 #rename {max-width:100%;color:var(--text);padding:3px 5px;margin-left:-5px}
 #rename .icon {width:14px;color:var(--sub)}
@@ -174,7 +194,10 @@ dialog::backdrop,#shade {background:#050910ab;backdrop-filter:blur(3px)}
 #chart {padding:12px 20px 14px;background:var(--panel);overflow:auto;max-height:45%;flex:none}
 .lane,.axis {display:grid;grid-template-columns:var(--gutter) minmax(0,1fr);align-items:center}
 .axis {font-size:12px;color:var(--sub);margin-bottom:6px}
-.axis time {display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.range {display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.scales {display:flex;flex-wrap:wrap}
+.scales button {padding:4px 7px}
+.scales button[aria-pressed=true] {background:#1e3739;color:var(--mint)}
 .laneName {width:100%;padding:6px 10px 6px 0;justify-content:start;font-size:13px}
 .laneName .avatar {width:26px;height:26px;border-radius:8px}
 .laneName small {margin-left:auto}

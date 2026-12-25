@@ -1,4 +1,4 @@
-import { $, el, button, avatar, color } from './view.js'
+import { $, el, button, color } from './view.js'
 import { timeline } from './timeline.mjs'
 
 const groups = {
@@ -29,7 +29,7 @@ function evidence(row, items, workspace) {
 
 // Freeze the snapshot while someone is inspecting it. Each item opens the
 // original message, even if a new report has arrived in the meantime.
-export function showActivity({ room, messages, displayName, jump, workspace }) {
+export function showActivity({ room, messages, displayName, portrait, jump, workspace }) {
   const events = timeline(messages)
   const modal = $('activity'), chart = $('chart'), list = $('activityList')
   const byId = new Map(events.map(event => [event.id, event]))
@@ -40,7 +40,7 @@ export function showActivity({ room, messages, displayName, jump, workspace }) {
     const { sender, ts } = event
     if (!lanes.has(sender)) {
       lanes.set(sender, [])
-      names.set(sender, sender === '@parley' ? 'Parley' : displayName(sender))
+      names.set(sender, displayName(sender))
     }
     lanes.get(sender).push(event)
     const t = +when(ts)
@@ -62,7 +62,7 @@ export function showActivity({ room, messages, displayName, jump, workspace }) {
   }
 
   function select(items, name, control) {
-    for (const node of chart.querySelectorAll('[aria-pressed]'))
+    for (const node of chart.querySelectorAll('.lane [aria-pressed]'))
       node.setAttribute('aria-pressed', String(node === control))
     $('resetActivity').hidden = !control
     $('selection').textContent = name + ' · ' + items.length + (items.length === 1 ? ' entry' : ' entries')
@@ -100,28 +100,41 @@ export function showActivity({ room, messages, displayName, jump, workspace }) {
   modal.showModal()
   if (events.length) {
     const axis = el('div', 'axis')
-    const range = el('time')
-    range.append(el('span', '', format.format(first)))
-    if (format.format(first) !== format.format(last)) range.append(el('span', '', format.format(last)))
-    axis.append(el('span', '', 'Participant'), range)
+    const range = el('div', 'range')
+    const modes = el('div', 'scales')
+    const clock = button('Time', () => scale(false))
+    const order = button('Post order', () => scale(true))
+    clock.id = 'clockOrder'
+    order.id = 'postOrder'
+    modes.append(clock, order)
+    axis.append(modes, range)
     chart.append(axis)
 
-    // Every lane shares a real time scale. Group close records into one
-    // selectable mark. Neither a gap nor a status implies time worked.
-    const slots = Math.max(1, Math.floor(range.clientWidth / 32))
-    chart.style.setProperty('--slots', slots)
+    // Group close records into one mark. Use room order rather than global
+    // message IDs when a long silence would compress most of the chart.
+    let sequential
+    const positions = new Map(events.map((e, i) => [e.id, i / (events.length - 1 || 1)]))
+    const tracks = new Map()
     for (const [sender, items] of lanes) {
       const name = names.get(sender)
       const lane = el('div', 'lane')
       const who = button('', null, 'laneName')
       who.title = name
-      if (sender !== '@parley') who.append(avatar(sender))
+      if (sender !== '@parley') who.append(portrait(sender))
       who.append(el('b', 'truncate ' + color(sender), name), el('small', '', items.length))
       filter(who, items, name)
       const track = el('div', 'track')
+      tracks.set(sender, track)
+      lane.append(who, track)
+      chart.append(lane)
+    }
+    function plot(sender, items, slots) {
+      const name = names.get(sender)
+      const track = tracks.get(sender)
+      track.replaceChildren()
       const bins = new Map()
       for (const e of items) {
-        const pos = (+when(e.ts) - first) / (last - first || 1)
+        const pos = sequential ? positions.get(e.id) : (+when(e.ts) - first) / (last - first || 1)
         const slot = Math.min(slots - 1, Math.floor(pos * slots))
         if (!bins.has(slot)) bins.set(slot, [])
         bins.get(slot).push(e)
@@ -136,12 +149,33 @@ export function showActivity({ room, messages, displayName, jump, workspace }) {
         filter(pulse, bin, name + ' · ' + stamp(bin[0].ts))
         track.append(pulse)
       }
-      lane.append(who, track)
-      chart.append(lane)
     }
+    let slots
+    function resize() {
+      const next = Math.max(1, Math.floor(range.clientWidth / 32))
+      if (slots === next) return
+      slots = next
+      chart.style.setProperty('--slots', slots)
+      for (const [sender, items] of lanes) plot(sender, items, slots)
+    }
+    function scale(byPost) {
+      sequential = byPost
+      clock.setAttribute('aria-pressed', String(!byPost))
+      order.setAttribute('aria-pressed', String(byPost))
+      range.replaceChildren(el('span', '', byPost ? 'First post' : format.format(first)))
+      if (byPost || format.format(first) !== format.format(last))
+        range.append(el('span', '', byPost ? 'Latest post' : format.format(last)))
+      slots = undefined
+      resize()
+      all()
+    }
+    const observer = new ResizeObserver(resize)
+    observer.observe(range)
+    modal.addEventListener('close', () => observer.disconnect(), { once: true })
+    scale(false)
     const legend = el('div', 'legend')
     for (const key of Object.keys(groups)) legend.append(el('span', 'key activity' + key, key))
-    legend.append(el('small', '', 'Numbers group nearby entries by their latest type.'))
+    legend.append(el('small', '', 'Numbers group entries by latest type. Reports are unverified.'))
     chart.append(legend)
   }
   all()

@@ -1,4 +1,4 @@
-import { $, el, button, icon, avatar, color, messageParts, missionOf, renameOf, replyOf, statusOf, roster, swarm, showWorkspace, withReply } from './view.js'
+import { $, el, button, icon, avatar, avatarOf, icons, color, messageParts, missionOf, renameOf, replyOf, statusOf, roster, swarm, showWorkspace, withReply, guestOf, people } from './view.js'
 import { digest, describe, markdown, markerOf } from './decisions.mjs'
 import { showActivity } from './activity.js'
 
@@ -7,8 +7,12 @@ if (location.hash) {
   sessionStorage.setItem('key', token)
   history.replaceState(null, '', '/')
 }
+// Pasting another private link into this tab can be a fragment-only
+// navigation. Start with a fresh identity, room list and set of drafts.
+window.addEventListener('hashchange', () => {
+  if (location.hash) location.reload()
+})
 for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon))
-$('me').append(avatar('human'))
 
 async function api(path, body) {
   const response = await fetch(path, {
@@ -17,7 +21,7 @@ async function api(path, body) {
     body: body && JSON.stringify(body)
   })
   const data = await response.json()
-  if (!response.ok) throw new Error(data.error)
+  if (!response.ok) throw Object.assign(new Error(data.error), { status: response.status })
   return data
 }
 
@@ -68,6 +72,8 @@ const byId = new Map()
 let replyingTo
 const seen = new Map()
 let rooms = [], room, messages = [], agents = [], mission, launchDir
+let viewer, guests = [], roles = new Map()
+const host = () => viewer?.role === 'host'
 let closed = false, sending = false, generation = 0, timer
 const feed = $('feed')
 const input = $('message')
@@ -80,6 +86,16 @@ const visibleName = name => name.trim() ? name : JSON.stringify(name)
 
 // Keep handles in messages, replies and vote tallies. Labels are room-local.
 const aliases = new Map()
+const avatars = new Map()
+function portrait(handle) {
+  const node = avatar(roles.has(handle) ? 'human' : handle)
+  const key = avatars.get(handle)
+  if (icons.has(key)) {
+    node.textContent = icons.get(key)
+    node.classList.add('picture')
+  }
+  return node
+}
 function displayName(handle) {
   const alias = aliases.get(handle)
   if (!alias) return visibleName(handle)
@@ -92,22 +108,115 @@ $('rename').onclick = () => {
   const field = el('input')
   field.setAttribute('aria-label', 'Display name')
   field.maxLength = 24
-  field.value = aliases.get('human') ?? ''
-  field.placeholder = 'human'
+  field.value = aliases.get(viewer.handle) ?? ''
+  field.placeholder = viewer.handle
   field.oninput = () => { $('error').textContent = '' }
-  const hint = el('p', '', 'This name is shared by everyone using the human controls in this room. Start with a letter and use up to 24 ASCII letters, numbers, underscores or hyphens. Clear to reset.')
-  dialog('Change your name', [hint, field], 'Save name', async () => {
+  const hint = el('p', '', 'Your name in this room. Start with a letter and use up to 24 ASCII letters, numbers, underscores or hyphens. Clear to reset.')
+  const options = el('div', 'pictures')
+  let selected = avatars.get(viewer.handle) ?? '-'
+  for (const [key, emoji] of icons) {
+    const option = button(emoji, () => choose(key))
+    option.setAttribute('aria-label', key[0].toUpperCase() + key.slice(1))
+    option.dataset.avatar = key
+    options.append(option)
+  }
+  const reset = button('Use default avatar', () => choose('-'))
+  function choose(key) {
+    selected = key
+    for (const option of options.children)
+      option.setAttribute('aria-pressed', String(option.dataset.avatar === selected))
+    reset.disabled = selected === '-'
+  }
+  choose(selected)
+  dialog('Your profile', [hint, field, el('h2', '', 'Avatar'), options, reset], 'Save profile', async () => {
     const name = field.value.trim() || '-'
-    if (name === (aliases.get('human') ?? '-')) return
     field.readOnly = true
+    options.inert = reset.inert = true
     try {
-      await api('/rename', { room: target, name })
-      await sync()
+      if (name !== (aliases.get(viewer.handle) ?? '-')) await api('/rename', { room: target, name })
+      if (selected !== (avatars.get(viewer.handle) ?? '-')) await api('/avatar', { room: target, avatar: selected })
     } finally {
+      await sync()
       field.readOnly = false
+      options.inert = reset.inert = false
     }
   })
 }
+$('me').onclick = () => $('rename').click()
+
+function showPeople() {
+  panel()
+  const target = room
+  const items = [el('p', '', 'Only the host manages the mission, approvals, invitations and room controls. Guests can read this room, post, reply and choose a name.')]
+  const list = new Map(roles)
+  for (const handle of guests) list.set(handle, 'guest')
+  for (const [handle, role] of list) {
+    const row = el('div', 'row person')
+    const who = role === 'host' ? 'Host' : 'Guest'
+    row.append(portrait(handle), el('b', '', displayName(handle)), el('small', '', who + (viewer.handle === handle ? ' · you' : '')))
+    if (host() && guests.includes(handle)) {
+      const revoke = button('Revoke', async () => {
+        revoke.disabled = true
+        try {
+          await api('/revoke', { room: target, handle })
+          revoke.replaceWith(el('small', '', 'Revoked'))
+          sync()
+        } catch (err) {
+          revoke.disabled = false
+          if (revoke.isConnected) $('error').textContent = err.message
+        }
+      })
+      revoke.setAttribute('aria-label', 'Revoke ' + handle)
+      row.append(revoke)
+    } else if (host() && role === 'guest' && !closed) {
+      const replace = button('Reissue link', () => {
+        const tip = el('p', '', 'This replaces any previous link for ' + displayName(handle) +
+          ', including on other servers. Only send it to the same person. They will keep their profile, posts and replies.')
+        dialog('Restore access for ' + handle + '?', [tip], 'Reissue link', () => issue(handle))
+      })
+      replace.setAttribute('aria-label', 'Reissue link for ' + handle)
+      row.append(replace)
+    }
+    items.push(row)
+  }
+  async function issue(previous) {
+    const version = dialogVersion
+    const { handle, link } = await api('/invite', { room: target, handle: previous })
+    sync()
+    if (version !== dialogVersion || !$('modal')?.open) return
+    const url = el('input')
+    url.readOnly = true
+    url.value = link
+    url.setAttribute('aria-label', 'Private guest link')
+    url.onfocus = () => url.select()
+    const access = new URL(link).origin === location.origin
+      ? 'This link works on this computer only. Never forward the host port.'
+      : 'Another device needs a trusted encrypted forward to the guest port.'
+    const tip = el('p', '', 'Send this link privately to ' + displayName(handle) + '. It is shown only once. ' + access)
+    dialog('Guest link for #' + target, [tip, url], 'Copy guest link', async () => {
+      url.select()
+      await navigator.clipboard.writeText(url.value)
+      notify('Guest link copied')
+    })
+    $('modal').addEventListener('close', () => { url.value = '' }, { once: true })
+  }
+  if (host() && !closed) {
+    items.push(el('p', '', 'Create a private link for one person. Anyone with it can use that identity until you revoke the link or stop this server. Never share the host link or shell access.'))
+    const create = button('Create guest link', async () => {
+      create.disabled = true
+      try {
+        await issue()
+      } catch (err) {
+        create.disabled = false
+        if (create.isConnected) $('error').textContent = err.message
+      }
+    }, 'primary', 'invite')
+    create.id = 'createLink'
+    items.push(create)
+  }
+  dialog('People in #' + room, items)
+}
+$('people').onclick = showPeople
 
 function renderRooms() {
   const list = rooms.slice()
@@ -154,6 +263,7 @@ function switchRoom(name) {
   messages = []
   byId.clear()
   aliases.clear()
+  avatars.clear()
   mission = undefined
   closed = Boolean(rooms.find(item => item.room === room)?.closed)
   $('name').textContent = visibleName(room)
@@ -249,7 +359,7 @@ function roomForm(existing = false, includeWorkflow = false) {
   field.onkeydown = event => { if (event.key === 'Enter') $('confirm').click() }
 }
 $('new').onclick = () => roomForm()
-$('timeline').onclick = () => showActivity({ room, messages, displayName, jump, workspace: snapshot })
+$('timeline').onclick = () => showActivity({ room, messages, displayName, portrait, jump, workspace: snapshot })
 
 $('catchup').onclick = () => {
   const report = digest(messages)
@@ -260,16 +370,17 @@ $('catchup').onclick = () => {
     items.push(row)
   }
   const stalled = report.decisions.filter(d => d.stalled)
-  if (report.waiting.length || stalled.length) items.push(el('h2', '', 'Needs you'))
+  if (report.waiting.length || stalled.length) items.push(el('h2', '', host() ? 'Needs you' : 'Needs the host'))
   for (const w of report.waiting) link(w.id, displayName(w.agent), w.detail || 'Asked for help')
   for (const d of stalled) {
     link(d.id, d.title || 'Untitled decision',
-      `No second agent has joined. Post APPROVE #${d.id} or DECLINE #${d.id} to decide.`)
+      host() ? `No second agent has joined. Post APPROVE #${d.id} or DECLINE #${d.id} to decide.`
+        : 'No second agent has joined. The host can decide.')
   }
   if (report.decisions.length) items.push(el('h2', '', 'Decisions'))
   for (const d of report.decisions.slice().reverse()) {
     link(d.id, d.title || 'Untitled decision', `${d.state} · ${d.agree.length} agree · ${d.object.length} opposed · ${d.needed} required` +
-      (d.state === 'awaiting human' ? ` · Post APPROVE #${d.id} or DECLINE #${d.id}` : '') +
+      (d.state === 'awaiting human' && host() ? ` · Post APPROVE #${d.id} or DECLINE #${d.id}` : '') +
       (d.state === 'open' && d.owed.length ? ' · waiting for ' + d.owed.map(displayName).join(', ') : ''))
   }
   for (const p of report.proposals.filter(p => !p.superseded)) {
@@ -348,18 +459,19 @@ $('invite').onclick = invite
 
 function editMission() {
   const target = room
+  const readOnly = closed || !host()
   const field = el('textarea')
   field.rows = 7
   field.maxLength = 15000
   field.placeholder = 'What should the swarm achieve? How will you know it’s done?'
   field.value = mission?.text ?? ''
-  field.readOnly = closed
+  field.readOnly = readOnly
   field.setAttribute('aria-label', 'Mission text')
   let base = mission?.id ?? 0
   const current = el('p', 'conflict')
   const versions = messages.map(missionOf).filter(Boolean).reverse()
   const items = [field, current]
-  if (!closed) items.unshift(el('p', '', 'Saving posts the new mission to the room and wakes waiting agents.'))
+  if (!readOnly) items.unshift(el('p', '', 'Saving posts the new mission to the room and wakes waiting agents.'))
   if (versions.length) {
     const history = el('details')
     history.append(el('summary', '', 'Mission history · ' + versions.length))
@@ -368,7 +480,7 @@ function editMission() {
     }
     items.push(history)
   }
-  dialog(closed ? 'Mission' : 'Set the mission', items, closed ? '' : 'Save mission', async () => {
+  dialog(readOnly ? 'Mission' : 'Set the mission', items, readOnly ? '' : 'Save mission', async () => {
     if (!field.value.trim()) throw new Error('Enter the mission.')
     if (base !== (mission?.id ?? 0)) {
       current.textContent = 'Current mission by ' + displayName(mission.by) + '\n' + mission.text
@@ -403,7 +515,7 @@ $('mention').onclick = () => {
 function renderSwarm() {
   agents = roster(messages)
   $('count').textContent = agents.length
-  swarm(agents, a => closed ? jump(a.last.id) : mention(a), closed ? null : invite, displayName)
+  swarm(agents, a => closed ? jump(a.last.id) : mention(a), closed || !host() ? null : invite, displayName, portrait)
   const rows = agents.map(agent => {
     const { name, report, last } = agent
     const msg = report?.message ?? last
@@ -418,7 +530,7 @@ function renderSwarm() {
       ? clock(last.ts) : time(last.ts).toLocaleDateString([], { month: 'short', day: 'numeric' }))
     when.title = 'Latest post · ' + time(last.ts).toLocaleString()
     row.title = 'Go to #' + msg.id + ' · ' + day(msg.ts) + '\n' + msg.body
-    row.append(avatar(name), info, when)
+    row.append(portrait(name), info, when)
     return row
   })
   $('members').replaceChildren(...rows)
@@ -509,8 +621,8 @@ function messageNode(msg) {
   const update = missionOf(msg)
   if (sender === '@parley') {
     article.className = 'event'
-    const rename = renameOf(msg)
-    const [symbol, label] = roomEvents.get(body) ?? (rename ? ['edit', rename.text]
+    const profile = renameOf(msg) ?? avatarOf(msg) ?? guestOf(msg)
+    const [symbol, label] = roomEvents.get(body) ?? (profile ? ['edit', profile.text]
       : ['flag', update ? 'Mission updated by ' + displayName(update.by) : body])
     article.append(icon(symbol), el('b', '', label),
       el('time', '', clock(ts) + '  ·  #' + id))
@@ -522,7 +634,9 @@ function messageNode(msg) {
   const when = el('time', '', clock(ts))
   when.title = time(ts).toLocaleString()
   head.append(author, when, el('span', 'id', '#' + id))
-  const report = statusOf(body)
+  const role = roles.get(sender)
+  if (role) head.append(el('span', 'status', role === 'host' ? 'Host' : 'Guest'))
+  const report = !role && statusOf(body)
   if (report) head.append(el('span', 'status' + (report.label === 'NEEDS HUMAN' ? ' help' : ''), report.label))
   if (!closed) {
     const reply = button('Reply', () => {
@@ -545,7 +659,7 @@ function messageNode(msg) {
     ? [report.detail, content.split('\n').slice(1).join('\n')].filter(Boolean).join('\n')
     : content
   column.append(messageBody(text))
-  article.append(avatar(sender), column)
+  article.append(portrait(sender), column)
   return article
 }
 
@@ -577,12 +691,18 @@ function conversation(stick, start = 0) {
 }
 
 function render(stick, start = 0) {
+  roles = people(messages)
   document.title = '#' + room + ' · Parley'
   $('name').textContent = visibleName(room)
-  $('goal').textContent = mission?.text ?? (closed ? 'No mission was set.' : 'Set a shared goal for this room…')
+  $('goal').textContent = mission?.text ?? (closed || !host() ? 'No mission was set.' : 'Set a shared goal for this room…')
   $('revision').textContent = mission ? '#' + mission.id + ' · ' + displayName(mission.by) : ''
-  $('myName').textContent = displayName('human')
+  $('myName').textContent = aliases.get(viewer.handle) ?? viewer.handle
+  $('myRole').textContent = host() ? 'Host' : 'Guest'
+  $('people').disabled = !messages.length
+  $('inspect').setAttribute('aria-label', host() ? 'Show swarm and workspace' : 'Show swarm')
   $('rename').disabled = closed || !messages.length
+  $('me').disabled = $('rename').disabled
+  $('me').replaceChildren(portrait(viewer.handle))
   $('revision').hidden = !mission
   $('edit').hidden = closed
   $('invite').disabled = closed
@@ -616,11 +736,22 @@ async function sync() {
     const changed = JSON.stringify(rooms) !== JSON.stringify(data.rooms)
     rooms = data.rooms
     launchDir = data.launchDir
+    viewer = data.viewer ?? { handle: 'human', role: 'host' }
+    guests = data.guests ?? []
+    document.body.classList.toggle('host', host())
+    document.body.classList.toggle('guest', !host())
+    if (first && host()) workspace()
     if (!seen.size) for (const item of rooms) seen.set(item.room, item.latest)
     const locked = Boolean(rooms.find(r => r.room === room)?.closed)
     let refresh = first || locked !== closed
     closed = locked
     for (const msg of batch) {
+      const picture = avatarOf(msg)
+      if (picture) {
+        if (picture.key === '-') avatars.delete(picture.handle)
+        else avatars.set(picture.handle, picture.key)
+        refresh = true
+      }
       const rename = renameOf(msg)
       if (rename) {
         if (rename.name === '-') aliases.delete(rename.handle)
@@ -638,6 +769,17 @@ async function sync() {
     $('connection').className = 'live'
   } catch (err) {
     if (current !== generation) return
+    if (err.status === 403) {
+      generation++
+      dialogVersion++
+      clearTimeout(noticeTimer)
+      sessionStorage.removeItem('key')
+      document.title = 'Parley'
+      const expired = el('p', '', 'Access ended. Open a current private link to return to Parley.')
+      expired.id = 'expired'
+      document.body.replaceChildren(expired)
+      return
+    }
     $('connection').className = 'offline'
     $('connection').textContent = 'Reconnecting…'
     if (!messages.length) feed.textContent = err.message
@@ -707,7 +849,7 @@ $('search').oninput = () => {
   if ($('search').value) feed.scrollTop = 0
 }
 document.addEventListener('keydown', event => {
-  if ($('modal').open) return
+  if ($('expired') || $('modal').open || $('activity').open) return
   if (event.key === 'Escape') {
     if (document.activeElement === input && replyingTo) setReply()
     panel()
@@ -727,7 +869,7 @@ function selectTab(next) {
   showWorkspace(snapshot, tab, selectTab)
 }
 async function workspace() {
-  if (refreshing) return
+  if (!host() || refreshing || !$('workspace')) return
   refreshing = true
   $('refresh').disabled = true
   try {
@@ -747,5 +889,4 @@ async function workspace() {
 }
 $('refresh').onclick = workspace
 setInterval(workspace, 10000)
-workspace()
 sync()

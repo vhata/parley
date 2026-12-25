@@ -19,10 +19,12 @@
         <div id="archivedRooms"></div>
       </details>
     </div>
+    <button id="people" data-icon="invite" disabled>People</button>
     <footer>
-      <div id="me"></div>
+      <button id="me" aria-label="Choose your avatar" title="Choose your avatar" disabled></button>
       <div class="identity">
-        <button id="rename" aria-label="Change your name" title="Change your name" disabled><b id="myName" class="truncate">human</b><span data-icon="edit"></span></button>
+        <button id="rename" aria-label="Change your name" title="Change your name" disabled><b id="myName" class="truncate"></b><span data-icon="edit"></span></button>
+        <small id="myRole"></small>
         <div id="connection" role="status">Connecting…</div>
       </div>
     </footer>
