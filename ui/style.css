@@ -19,7 +19,7 @@ main header button {flex:none}
 h1,h2,h3,p {margin:0}
 h1,h3 {font-size:19px;letter-spacing:-.35px}
 h1,.truncate,h2,#revision {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-#find {margin-left:auto}
+#timeline {margin-left:auto;font-size:13px}
 .section h2 {margin-right:auto}
 h2 {font-size:12px;font-weight:650;letter-spacing:1.4px;text-transform:uppercase;color:var(--sub)}
 aside header h2 {font-size:16px;color:var(--text);text-transform:none;letter-spacing:-.1px}
@@ -50,6 +50,26 @@ button:disabled {cursor:default;opacity:.48}
 .unread,#connection::before {display:inline-block;content:'';width:7px;height:7px;border-radius:50%;background:var(--mint);flex:none}
 .unread {margin-left:auto}
 footer {padding:18px 20px;border-top:1px solid var(--line);gap:12px}
+#people {margin:6px 10px 12px;justify-content:start;padding-left:12px}
+#myRole,.person small {color:var(--sub)}
+#me {padding:0;flex:none}
+#me:disabled {opacity:1}
+.pictures {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}
+.pictures button {font-size:21px;background:var(--soft);padding:7px 0}
+.pictures button[aria-pressed=true] {box-shadow:inset 0 0 0 2px var(--mint);background:#1e3739}
+.avatar.picture {font-size:21px}
+.laneName .avatar.picture {font-size:16px}
+@media(max-width:460px) {
+  .pictures {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+.person {padding:8px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.person b {overflow-wrap:anywhere}
+.person button {margin-left:auto;color:var(--mint);flex:none}
+.person button[aria-label^="Revoke"] {color:#ffaaa4}
+#createLink {margin-top:14px}
+#expired {grid-column:1/-1;align-self:center;text-align:center;padding:20px}
+body:not(.host) :is(#workspace,#new,#edit,#invite),body.scoped #new {display:none}
+.manage {margin-top:18px;border-top:1px solid var(--line);padding-top:14px;flex-wrap:wrap}
 .identity {min-width:0;flex:1}
 #rename {max-width:100%;color:var(--text);padding:3px 5px;margin-left:-5px}
 #rename .icon {width:14px;color:var(--sub)}
@@ -62,6 +82,7 @@ footer {padding:18px 20px;border-top:1px solid var(--line);gap:12px}
 #matches {white-space:nowrap}
 #mission {background:linear-gradient(110deg,#1d3438,#1b292f);border:1px solid #305053;margin:19px var(--pad) 8px;border-radius:12px;padding:12px 16px;min-width:0}
 #mission h2,#goal:hover,#edit {color:var(--mint)}
+#mission h2 {flex:none}
 #mission .row {gap:12px}
 #revision,#edit {font-size:12px;padding:2px 4px;max-width:47%;display:block}
 #catchup {margin-left:auto;font-size:12px;color:var(--mint);padding:2px 0;white-space:nowrap;flex:none}
@@ -165,6 +186,52 @@ button.node:hover {scale:1.1}
 .commit.head .truncate {color:var(--text);font-weight:600}
 dialog {border:1px solid #414956;border-radius:16px;width:min(520px,94vw);color:inherit;background:var(--bg);padding:22px;box-shadow:0 20px 80px #0008;overflow-wrap:anywhere}
 dialog::backdrop,#shade {background:#050910ab;backdrop-filter:blur(3px)}
+#activity {width:min(960px,96vw);height:min(820px,92dvh);padding:0;overflow:hidden;--gutter:164px}
+#activity[open] {display:flex;flex-direction:column}
+#activity>.row {padding:12px 20px}
+#activityTitle,.laneName small,#closeActivity {flex:none;white-space:nowrap}
+#activityRoom,#activity small {color:var(--sub)}
+#closeActivity {margin-left:auto}
+#chart {padding:12px 20px 14px;background:var(--panel);overflow:auto;max-height:45%;flex:none}
+.lane,.axis {display:grid;grid-template-columns:var(--gutter) minmax(0,1fr);align-items:center}
+.axis {font-size:12px;color:var(--sub);margin-bottom:6px}
+.range {display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.scales {display:flex;flex-wrap:wrap}
+.scales button {padding:4px 7px}
+.scales button[aria-pressed=true] {background:#1e3739;color:var(--mint)}
+.laneName {width:100%;padding:6px 10px 6px 0;justify-content:start;font-size:13px}
+.laneName .avatar {width:26px;height:26px;border-radius:8px}
+.laneName small {margin-left:auto}
+.track {display:grid;grid-template-columns:repeat(var(--slots),minmax(26px,1fr));background:linear-gradient(var(--line),var(--line)) center / 100% 1px no-repeat}
+.pulse {padding:0;height:32px;font-size:11px;font-weight:650}
+.pulse span,.key::before {display:block;content:'';width:10px;height:10px;background:var(--tone);border-radius:50%;flex:none}
+.pulse .cluster {width:24px;height:22px;line-height:22px;color:var(--rail);border-radius:7px}
+.pulse[aria-pressed=true],.laneName[aria-pressed=true] {outline:2px solid var(--mint);outline-offset:-2px}
+.activityWork {--tone:var(--mint)}
+.activityReview {--tone:#bfabff}
+.activityDecision {--tone:#ffcb81}
+.activityHelp {--tone:#ffaaa4}
+.activityMessage {--tone:var(--sky)}
+.activityEvent {--tone:var(--sub)}
+.legend,.key {display:flex;align-items:center;gap:6px}
+.legend {margin-top:10px;gap:5px 16px;flex-wrap:wrap;font-size:12px;color:var(--sub)}
+.key::before {width:8px;height:8px}
+#activity #scope {border-block:1px solid var(--line);font-size:13px;justify-content:space-between}
+#resetActivity {color:var(--mint);padding:0;flex:none}
+#activityList {overflow:auto;overscroll-behavior:contain;flex:1;padding:0 20px 16px}
+.activityEntry {display:grid;grid-template-columns:minmax(0,1fr);gap:5px;border-bottom:1px solid var(--line);border-radius:0;text-align:left;width:100%;padding:13px 4px;color:var(--text)}
+.activityEntry .row {flex-wrap:wrap;font-size:13px;gap:4px 9px}
+.activityEntry time {color:var(--sub);margin-left:auto;font-size:12px}
+.activityEntry .type {color:var(--tone);font-weight:600}
+.activityEntry .evidence {border-left:2px solid var(--line);padding-left:9px}
+#activity .found {color:var(--mint)}
+#activityList .more {margin:8px auto;color:var(--mint)}
+@media(max-width:840px) {
+  #timeline span,.laneName .avatar {display:none}
+  #activity {--gutter:95px}
+  #activity>.row,#chart,#activityList {padding-inline:12px}
+  .laneName {height:36px;gap:3px}
+}
 #cancel,#confirm,[data-dismiss] {margin-left:auto}
 #content {margin:12px 0}
 #content p {color:var(--sub);margin-bottom:12px}
@@ -180,6 +247,28 @@ dialog::backdrop,#shade {background:#050910ab;backdrop-filter:blur(3px)}
 .workflow {cursor:pointer;margin-bottom:12px}
 .workflow input {width:16px;height:16px;flex:none;margin:0;accent-color:var(--mint)}
 #content .conflict {white-space:pre-wrap;color:#ffc583}
+#catchup.pending {color:#ffcb81;font-weight:650}
+#modal:has(.overview) {width:min(600px,94vw)}
+.overview {padding:12px 15px;border-radius:10px;background:#1d3037;border:1px solid #305053}
+.overview .row,.decisionCard .row {justify-content:space-between}
+.overview small,.decisionCard small,.decisionHint {color:var(--sub);font-size:12px}
+.overview button,.decisionCard .source {padding:3px 0;color:var(--mint);font-size:13px;flex:none}
+.overview .icon {width:14px;height:14px}
+#content .overview p {color:var(--text);margin:6px 0 0;line-height:1.55}
+.outcome {padding:10px 0;font-weight:600;color:var(--text)}
+.decisions,.decisionCard {display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.decisionCard {border:1px solid #484642;border-radius:11px;background:var(--panel);padding:12px 15px;gap:7px}
+.decisionCard strong {font-size:16px}
+#content .rationale {margin:0;white-space:pre-wrap}
+.decisionCard .row:last-child {justify-content:start;margin-top:4px}
+.decisionCard .outline {padding:9px 16px}
+.decisionHint {display:block;margin:7px 0 12px}
+.digestHistory {border-top:1px solid var(--line);margin:10px 0}
+#content .digestHistory summary {color:var(--sub);font-weight:600;padding:12px 0 4px;margin-bottom:5px}
+@media(max-width:460px) {
+  #modal:has(.overview) {padding:15px}
+  .overview,.decisionCard {padding:10px 12px}
+}
 #content summary {cursor:pointer;margin-bottom:10px}
 #error {margin-bottom:10px}
 .choice {width:100%;margin-bottom:4px}
@@ -200,6 +289,7 @@ dialog::backdrop,#shade {background:#050910ab;backdrop-filter:blur(3px)}
   #invite {border:0;padding:7px}
   header {height:55px;gap:5px}
   #mission {margin-top:10px;padding:10px 12px}
+  #mission .row {gap:7px}
   #goal,.body {font-size:14px}
   #message,input,textarea {font-size:16px}
   .reply {padding:6px}

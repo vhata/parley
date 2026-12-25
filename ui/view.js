@@ -18,6 +18,7 @@ function svg(tag, attributes) {
   return node
 }
 const paths = {
+  timeline: 'M3 3v18M7 6h7m-4 6h11M7 18h5M18 6h2m-4 12h2',
   copy: 'M9 9h11v12H9zM5 15H3V3h11v2',
   menu: 'M3 5h18M3 12h18M3 19h18',
   plus: 'M5 12h14M12 5v14',
@@ -110,13 +111,71 @@ export function missionOf({ sender, body, id, ts }) {
   if (match) return { by: match[1], text: match[2], id, ts }
 }
 
-export function renameOf({ sender, body }) {
+// Pass `true` as `shared` in a room with invited people, where "Host" alone
+// could be any of them. Only `true` counts, as for describe().
+const hostName = shared => shared === true ? 'Original host' : 'Host'
+
+export function renameOf({ sender, body }, shared) {
   const match = sender === '@parley' && /^RENAME (-|[A-Za-z][A-Za-z0-9_-]{0,23}) ([^\r\n]+)$/.exec(body)
   if (!match) return
   const [, name, handle] = match
-  const subject = handle === 'human' ? 'You' : handle
+  // Another person may read this too, so the host is never "you".
+  const subject = handle === 'human' ? hostName(shared) : handle
   const text = name === '-' ? subject + ' reset the display name' : subject + ' set the display name to ' + name
   return { handle, name, text }
+}
+
+// The icons anyone may choose in place of the generated one. `parley avatar`
+// accepts the same keys.
+export const icons = new Map(Object.entries({
+  fox: '🦊', owl: '🦉', cat: '🐱', frog: '🐸', bee: '🐝', whale: '🐋', octopus: '🐙', penguin: '🐧',
+  panda: '🐼', turtle: '🐢', moon: '🌙', star: '⭐', leaf: '🍃', mushroom: '🍄', rocket: '🚀', comet: '☄️'
+}))
+
+// The newest event for a handle decides its icon, and "-" restores the
+// generated one. A handle may contain spaces, so it comes last.
+export function avatarOf({ sender, body }, shared) {
+  const match = sender === '@parley' && /^AVATAR (-|[a-z]+) ([^\r\n]+)$/.exec(body)
+  if (!match || (match[1] !== '-' && !icons.has(match[1]))) return
+  const [, key, handle] = match
+  const subject = handle === 'human' ? hostName(shared) : handle
+  return { handle, key, text: key === '-' ? subject + ' reset the icon' : subject + ' chose the ' + key + ' icon' }
+}
+
+// The interface records each personal link it issues and revokes. Whoever
+// holds a current link has the host's controls in that room.
+// The handle follows the display-name rule, so it holds no spaces.
+export function guestOf({ sender, body }) {
+  const match = sender === '@parley' && /^GUEST (INVITED|REMOVED) ([A-Za-z][A-Za-z0-9_-]{0,23})$/.exec(body)
+  if (!match || /^(human|parley)$/i.test(match[2])) return
+  const [, event, handle] = match
+  const removed = event === 'REMOVED'
+  return { handle, removed, text: removed ? 'Host access ended for ' + handle : handle + ' was invited as a host' }
+}
+
+// Every handle that belongs to a person, with its role. Anyone else who
+// posts is an agent. A guest whose access ended is still a person, so
+// their earlier posts never turn into an agent's.
+export function people(messages) {
+  const roles = new Map([['human', 'host']])
+  for (const message of messages) {
+    const guest = guestOf(message)
+    if (guest && !guest.removed) roles.set(guest.handle, 'guest')
+  }
+  return roles
+}
+
+// Who may act as a host right now: the original host, and each person whose
+// latest invitation has not been followed by a removal.
+export function access(messages) {
+  const current = new Set(['human'])
+  for (const message of messages) {
+    const guest = guestOf(message)
+    if (!guest) continue
+    if (guest.removed) current.delete(guest.handle)
+    else current.add(guest.handle)
+  }
+  return current
 }
 
 export function statusOf(body) {
@@ -158,10 +217,10 @@ export function replyOf({ id, body }, byId, marker) {
 }
 
 export function roster(messages) {
-  const agents = new Map()
+  const agents = new Map(), persons = people(messages)
   for (const message of messages) {
     const name = message.sender
-    if (name === 'human' || name === '@parley') continue
+    if (persons.has(name) || name === '@parley') continue
     const agent = agents.get(name) ?? { name }
     const status = statusOf(message.body)
     if (status) agent.report = { ...status, message }
@@ -172,7 +231,8 @@ export function roster(messages) {
     Number(b.report?.label === 'NEEDS HUMAN') - Number(a.report?.label === 'NEEDS HUMAN'))
 }
 
-export function swarm(agents, select, invite, displayName) {
+// `icon` may return a node for a handle that chose its own icon.
+export function swarm(agents, select, invite, displayName, icon) {
   const box = $('network')
   box.replaceChildren()
   if (!agents.length) {
@@ -192,8 +252,8 @@ export function swarm(agents, select, invite, displayName) {
     box.append(node)
   }
   const hub = el('div', 'hub')
-  hub.append(avatar('human'))
-  hub.title = displayName('human') + ' · you'
+  hub.append(icon?.('human') || avatar('human'))
+  hub.title = displayName('human') + ' · host'
   place(hub, 160, 74)
   const slots = [[56, 48], [264, 94], [244, 32], [76, 110], [158, 21], [163, 127]]
   agents.slice(0, slots.length).forEach((agent, i) => {
@@ -203,7 +263,7 @@ export function swarm(agents, select, invite, displayName) {
     const node = button('', () => select(agent), agent.report?.label === 'NEEDS HUMAN' ? 'help' : '')
     node.title = displayName(agent.name)
     node.setAttribute('aria-label', 'Message ' + node.title)
-    node.append(avatar(agent.name))
+    node.append(icon?.(agent.name) || avatar(agent.name))
     place(node, x, y)
   })
 }

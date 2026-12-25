@@ -1,6 +1,6 @@
 // Reads decisions, proposals and milestones out of a room's messages. Pure,
 // so the browser and the command line derive the same answer from one log.
-import { missionOf, renameOf, statusOf } from './view.js'
+import { avatarOf, guestOf, missionOf, people as roles, renameOf, statusOf } from './view.js'
 
 // A marker counts on the first line, or on the second directly after a
 // status line, so a quoted example lower in a message is never a vote.
@@ -27,8 +27,12 @@ export function digest(messages) {
   // Lookups and running counts keep a replay linear in the messages, apart
   // from the lists of names, however many handles and decisions a room has.
   const joined = new Set(), reports = new Map()
+  // People in order of arrival. A guest is one from the invitation onward.
+  const people = ['human'], guests = new Set(), admitted = new Set(['human'])
   const decisionAt = new Map(), proposalAt = new Map(), open = new Set(), awaiting = new Set()
-  let mission, last, current
+  let mission, last, current, state = 'open'
+  // An invitation anywhere in the log decides how the host is named in it.
+  const shared = roles(messages).size > 1
   const note = (message, kind, who, text, ref) =>
     milestones.push({ id: message.id, ts: message.ts, kind, who, text, ref })
 
@@ -86,18 +90,33 @@ export function digest(messages) {
         const pending = decisions.length && [...open, ...awaiting].sort((a, b) => a.id - b.id)
         for (const decision of pending || []) finish(decision, 'lapsed', message)
       } else {
-        note(message, /^ROOM (CLOSED|ARCHIVED)$/.test(body) ? 'closed' : 'event', '@parley', renameOf(message)?.text ?? firstLine(body))
+        const guest = guestOf(message)
+        if (guest && !guest.removed && !guests.has(guest.handle)) {
+          guests.add(guest.handle)
+          people.push(guest.handle)
+        }
+        // Access ends with a removal and resumes with the next invitation.
+        if (guest?.removed) admitted.delete(guest.handle)
+        else if (guest) admitted.add(guest.handle)
+        state = { 'ROOM CLOSED': 'closed', 'ROOM ARCHIVED': 'archived', 'ROOM REOPENED': 'open' }[body] ?? state
+        note(message, /^ROOM (CLOSED|ARCHIVED)$/.test(body) ? 'closed' : 'event', '@parley',
+          renameOf(message, shared)?.text ?? guest?.text ?? avatarOf(message, shared)?.text ?? firstLine(body))
       }
       continue
     }
-
     const mark = markerOf(body)
-    if (sender === 'human') {
-      const decision = mark && decisionAt.get(mark.ref)
+    // A person is never an agent: no vote, verdict, proposal, decision or
+    // request for help of theirs is counted. Any person whose access is
+    // current settles a decision, whatever the agents voted.
+    if (sender === 'human' || guests.has(sender)) {
+      if (sender !== 'human' && !joined.has(sender)) {
+        joined.add(sender)
+        note(message, 'guest joined', sender, '')
+      }
+      const decision = mark && admitted.has(sender) && decisionAt.get(mark.ref)
       if (!decision || !['APPROVE', 'DECLINE'].includes(mark.kind)) continue
       if (['approved', 'declined', 'lapsed'].includes(decision.state)) continue
-      // The human's word settles any decision, whatever the agents voted.
-      finish(decision, mark.kind === 'APPROVE' ? 'approved' : 'declined', message, 'human')
+      finish(decision, mark.kind === 'APPROVE' ? 'approved' : 'declined', message, sender)
       continue
     }
 
@@ -174,7 +193,103 @@ export function digest(messages) {
   for (const decision of decisions) decision.stalled = decision.state === 'open' && !decision.owed.length
   const waiting = agents.filter(name => reports.get(name)?.label === 'NEEDS HUMAN')
     .map(name => ({ agent: name, ...reports.get(name) }))
-  return { mission, last, agents, waiting, decisions, proposals, milestones }
+  // What a person can settle with one click. A closed room takes no posts,
+  // so nothing in it is actionable. The server checks a click against this
+  // same list, so the buttons and the endpoint cannot disagree.
+  const pending = state !== 'open' ? [] : decisions.filter(d => d.state === 'awaiting human' || d.stalled)
+    .map(d => ({
+      id: d.id, kind: 'decision', title: d.title, author: d.by,
+      reason: d.stalled ? 'stalled' : 'awaiting human',
+      votes: { agree: [...d.agree], object: [...d.object] }
+    }))
+  // Requests that need words instead of a click: each agent's standing
+  // NEEDS HUMAN report. Free text is never read as a question.
+  const asks = waiting.map(w => ({ id: w.id, author: w.agent, title: w.detail }))
+  const result = { mission, last, state, agents, people, access: people.filter(name => admitted.has(name)), waiting, pending, asks, decisions, proposals, milestones }
+  result.summary = summarize(result, reports, current, shared)
+  return result
+}
+
+const clip = (text, most) => {
+  const flat = String(text).replace(/\s+/g, ' ').trim()
+  return flat.length > most ? flat.slice(0, most - 1).trimEnd() + '…' : flat
+}
+// A long text keeps its leading whole sentences when any fit, and otherwise
+// stops between words.
+const excerpt = (text, most) => {
+  const flat = String(text).replace(/\s+/g, ' ').trim()
+  if (flat.length <= most) return flat.replace(/([^.!?…])$/, '$1.')
+  const head = flat.slice(0, most)
+  const sentence = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '))
+  if (sentence > most / 3) return head.slice(0, sentence + 1) + ' …'
+  const word = head.slice(0, most - 1).lastIndexOf(' ')
+  return (word > most / 3 ? head.slice(0, word) : head.slice(0, most - 1)).trimEnd() + '…'
+}
+const several = (list, most = 24) => list.length > 3 ? `${list.length} agents` : list.length > 1
+  ? list.slice(0, -1).map(name => clip(name, most)).join(', ') + ' and ' + clip(list.at(-1), most) : clip(list[0], most)
+
+// A few plain sentences on where the room stands, from the log alone. It
+// counts agents and quotes only the newest report, and clips every quoted
+// name and title, so it stays one short paragraph in a busy room. The text
+// is data: callers escape it for their output.
+function summarize(data, reports, current, shared) {
+  const out = [], who = shared ? 'a host' : 'you', whose = shared ? "a host's" : 'your'
+  if (!data.last) return out
+  if (data.mission) out.push('Mission: ' + excerpt(data.mission.text, 140))
+  else out.push('No mission is set.')
+  if (data.state !== 'open') out.push(`The room is ${data.state}.`)
+
+  if (!data.agents.length) out.push('No agent has posted yet.')
+  else {
+    const phrase = { WORKING: 'working', REVIEWING: 'reviewing', 'NEEDS HUMAN': 'waiting for ' + who, RESOLVED: 'reporting it resolved' }
+    const counts = new Map()
+    for (const name of data.agents) {
+      const text = phrase[reports.get(name)?.label] ?? 'without a status'
+      counts.set(text, (counts.get(text) ?? 0) + 1)
+    }
+    const parts = [...counts].map(([text, count]) => `${count} ${text}`)
+    const count = data.agents.length
+    if (counts.get('without a status') === count)
+      out.push(count === 1 ? 'The 1 agent has not reported a status.' : `None of the ${count} agents has reported a status.`)
+    else out.push(count === 1 ? `1 agent, ${parts[0].slice(2)}.` : `${count} agents: ${parts.join(', ')}.`)
+    // What was last said to be going on, in the agent's own words.
+    let newest
+    for (const name of data.agents) {
+      const report = reports.get(name)
+      // A resolved report's detail is only the proposal's number.
+      if (report?.detail && report.label !== 'RESOLVED' && !(newest?.id > report.id)) newest = { name, ...report }
+    }
+    if (newest) out.push(`Latest report, from ${clip(newest.name, 24)} at #${newest.id}: “${clip(newest.detail, 80)}”.`)
+  }
+
+  if (current) {
+    const title = clip(current.title, 80) || 'Untitled'
+    const standing = current.agreed ? 'is agreed by every agent'
+      : current.concerns.length ? `has concerns from ${several(current.concerns)}`
+        : `awaits a verdict from ${several(current.owed)}`
+    out.push(`Proposal #${current.id}, “${title}”, ${standing}.`)
+  }
+
+  // The newest decision, when it came after the proposal on the table and
+  // is not about to be listed as needing an answer.
+  const decision = data.decisions.at(-1)
+  // A room that takes no posts cannot vote or be answered, so what it left
+  // unfinished is reported as that and nothing is asked of anyone.
+  const left = data.state === 'open' ? [] : data.decisions.filter(d => ['open', 'awaiting human'].includes(d.state))
+  if (left.length === 1) out.push(`Decision #${left[0].id}, “${clip(left[0].title, 80) || 'Untitled'}”, was left unsettled when the room closed.`)
+  else if (left.length) out.push(`${left.length} decisions were left unsettled when the room closed.`)
+  else if (decision && !(current?.id > decision.id) && !data.pending.some(item => item.id === decision.id)) {
+    const fate = { open: 'is being voted on', carried: 'carried', rejected: 'was rejected', approved: 'was approved',
+      declined: 'was declined', lapsed: 'lapsed with the old mission' }
+    out.push(`Decision #${decision.id}, “${clip(decision.title, 80) || 'Untitled'}”, ${fate[decision.state]}.`)
+  }
+
+  const ids = data.pending.map(item => '#' + item.id)
+  if (ids.length === 1) out.push(`Decision ${ids[0]}, “${clip(data.pending[0].title, 80) || 'Untitled'}”, needs ${whose} answer.`)
+  else if (ids.length) out.push(`${ids.length > 3 ? ids.length + ' decisions' : 'Decisions ' + several(ids)} need ${whose} answer.`)
+  // Only marked requests are tracked. A question in plain text is not.
+  else if (!data.asks.length && data.state === 'open') out.push(`No recorded request is waiting for ${who}.`)
+  return out
 }
 
 // Room text is data. Escaped, it cannot become a heading, link, image,
@@ -187,11 +302,12 @@ const plain = text => String(text).replace(/\s+/g, ' ').trim()
 const names = list => list.length ? list.map(plain).join(', ') : 'nobody'
 const oneLine = plain
 
-function decisionLine(d) {
+function decisionLine(d, shared) {
   const votes = `Agree: ${names(d.agree)}. Object: ${names(d.object)}.`
   const wait = d.stalled ? 'no other agent has joined to vote' : `waiting on ${names(d.owed)}`
-  const end = d.settled ? `${d.state} at #${d.settled.id}` : `open, ${d.agree.length} of ${d.needed} needed, ${wait}`
-  return `- #${d.id} **${oneLine(d.title) || 'Untitled'}** (${d.gated ? 'human decides, ' : ''}opened by ${plain(d.by)}): ${end}. ${votes}`
+  const state = d.state === 'awaiting human' && shared ? 'awaiting a host' : d.state
+  const end = d.settled ? `${state} at #${d.settled.id}` : `open, ${d.agree.length} of ${d.needed} needed, ${wait}`
+  return `- #${d.id} **${oneLine(d.title) || 'Untitled'}** (${d.gated ? (shared ? 'hosts decide, ' : 'human decides, ') : ''}opened by ${plain(d.by)}): ${end}. ${votes}`
 }
 
 function proposalLine(p) {
@@ -204,41 +320,52 @@ function proposalLine(p) {
 const wording = {
   mission: m => `Mission set by ${m.who}: ${m.text}`,
   joined: m => `${m.who} joined`,
+  'guest joined': m => `${m.who} joined as a host`,
   event: m => m.text,
   closed: m => m.text,
-  'needs human': m => `${m.who} needs the human: ${m.text || 'no detail given'}`,
+  'needs human': (m, host) => `${m.who} needs ${host ? 'a host' : 'the human'}: ${m.text || 'no detail given'}`,
   decision: m => `${m.who} opened decision #${m.ref}: ${m.text}`,
   lapsed: m => `Decision #${m.ref} lapsed with the old mission: ${m.text}`,
   carried: m => `Decision #${m.ref} carried: ${m.text}`,
   rejected: m => `Decision #${m.ref} rejected: ${m.text}`,
-  'awaiting human': m => `Decision #${m.ref} has the agents' support and awaits the human: ${m.text}`,
-  approved: m => `Human approved decision #${m.ref}: ${m.text}`,
-  declined: m => `Human declined decision #${m.ref}: ${m.text}`,
+  'awaiting human': (m, host) => `Decision #${m.ref} has the agents' support and awaits ${host ? 'a host' : 'the human'}: ${m.text}`,
+  approved: (m, host) => `${host ? m.who : 'Human'} approved decision #${m.ref}: ${m.text}`,
+  declined: (m, host) => `${host ? m.who : 'Human'} declined decision #${m.ref}: ${m.text}`,
   proposal: m => `${m.who} proposed a result, #${m.ref}: ${m.text}`,
   agreed: m => `Everyone is satisfied with proposal #${m.ref}: ${m.text}`
 }
 
 // One plain-text sentence for a milestone. The caller escapes it for its
 // own output, as markdown() does below.
-export const describe = milestone => wording[milestone.kind](milestone).replace(/\s+/g, ' ').trim()
+// In a room with guests, pass `true` so the one who approves is called the
+// host: "the human" could be any of several people. Only `true` counts, so
+// the index that Array.map passes as a second argument changes nothing.
+export const describe = (milestone, shared) =>
+  wording[milestone.kind](milestone, shared === true).replace(/\s+/g, ' ').trim()
 
 // The export a person reads, or commits, instead of the whole conversation.
 export function markdown(room, data) {
   const out = [`# Huddle digest: ${plain(room)}`, '']
   if (!data.last) return out.concat('No messages yet.', '').join('\n')
-  out.push(`Through message #${data.last.id} at ${plain(data.last.ts)} UTC. Agents: ${names(data.agents)}.`, '')
+  // Rooms without guests keep the text they always had. With guests, the
+  // reader may be one, so nothing here says "you".
+  const shared = data.people.length > 1
+  const people = shared ? ` People: ${names(data.people)}.` : ''
+  out.push(`Through message #${data.last.id} at ${plain(data.last.ts)} UTC. Agents: ${names(data.agents)}.${people}`, '')
+  out.push(data.summary.map(plain).join(' '), '')
   if (data.mission) out.push(`Mission (#${data.mission.id}, by ${plain(data.mission.by)}): ${plain(data.mission.text)}`, '')
 
   const asks = [
-    ...data.decisions.filter(d => d.state === 'awaiting human')
-      .map(d => `- Decision #${d.id} awaits your APPROVE or DECLINE: ${oneLine(d.title)}`),
-    ...data.decisions.filter(d => d.stalled)
-      .map(d => `- Decision #${d.id} has no second agent to vote on it. You can settle it with APPROVE #${d.id} or DECLINE #${d.id}: ${oneLine(d.title)}`),
+    // The same list the buttons use, so a closed room asks for no answer.
+    ...data.pending.filter(d => d.reason === 'awaiting human')
+      .map(d => `- Decision #${d.id} awaits ${shared ? "a host's" : 'your'} APPROVE or DECLINE: ${oneLine(d.title)}`),
+    ...data.pending.filter(d => d.reason === 'stalled')
+      .map(d => `- Decision #${d.id} has no second agent to vote on it. ${shared ? 'A host' : 'You'} can settle it with APPROVE #${d.id} or DECLINE #${d.id}: ${oneLine(d.title)}`),
     ...data.waiting.map(w => `- ${plain(w.agent)} asked at #${w.id}: ${plain(w.detail || 'no detail given')}`)
   ]
-  out.push('## Needs you', '', ...(asks.length ? asks : ['Nothing.']), '')
-  out.push('## Decisions', '', ...(data.decisions.length ? data.decisions.map(decisionLine) : ['None.']), '')
+  out.push(shared ? '## Needs a host' : '## Needs you', '', ...(asks.length ? asks : ['Nothing.']), '')
+  out.push('## Decisions', '', ...(data.decisions.length ? data.decisions.map(d => decisionLine(d, shared)) : ['None.']), '')
   out.push('## Proposals', '', ...(data.proposals.length ? data.proposals.map(proposalLine) : ['None.']), '')
-  out.push('## Timeline', '', ...data.milestones.map(m => `- ${plain(m.ts)} #${m.id} ${plain(describe(m))}`), '')
+  out.push('## Timeline', '', ...data.milestones.map(m => `- ${plain(m.ts)} #${m.id} ${plain(describe(m, shared))}`), '')
   return out.join('\n')
 }

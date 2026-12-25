@@ -96,6 +96,66 @@ expect_failure "$cli" rename names Fern Leaf
 "$cli" reopen names
 "$cli" rename names Fern Leaf
 
+# The interface reserves a handle for each person it invites. That person
+# may choose a name before posting, and nobody takes the handle from here.
+invite() { sqlite3 -init /dev/null "$db" "INSERT INTO msgs(room, sender, body) VALUES('$1', '@parley', 'GUEST $2');"; }
+"$cli" post guests Fern 'Ready'
+expect_failure "$cli" rename guests Guest1 Sam
+"$cli" post guests Guest2 'An agent may use a handle nobody was invited under'
+invite guests 'INVITED Guest1'
+before="$("$cli" latest guests)"
+for sender in Guest1 guest1 GUEST1; do
+  expect_failure "$cli" post guests "$sender" 'Not through the interface'
+  grep -Fq 'joined through the interface' <<< "$("$cli" post guests "$sender" 'Not through the interface' 2>&1 || true)"
+done
+expect_failure "$cli" rename guests Fern guest1
+expect_failure "$cli" rename guests human GUEST1
+expect_failure "$cli" rename guests guest1 Sam
+"$cli" rename guests Guest1 Sam
+"$cli" rename guests Guest1 Guest1
+"$cli" rename guests Guest1 Sam
+expect_failure "$cli" rename guests Fern sam
+expect_failure "$cli" post guests Sam 'A display name is no handle'
+invite guests 'REMOVED Guest1'
+expect_failure "$cli" post guests Guest1 'Still reserved'
+expect_failure "$cli" rename guests Fern Guest1
+"$cli" post elsewhere-guests Guest1 'Reserved in one room only'
+[[ "$(sqlite3 -init /dev/null "$db" "SELECT sender, body FROM msgs WHERE room = 'guests' AND id > $before ORDER BY id;")" = '@parley|RENAME Sam Guest1
+@parley|RENAME Guest1 Guest1
+@parley|RENAME Sam Guest1
+@parley|GUEST REMOVED Guest1' ]]
+# A room with no events yet has nothing to archive or reopen.
+grep -Fq 'Only closed rooms' <<< "$("$cli" archive untouched 2>&1 || true)"
+grep -Fq 'Only closed or archived rooms' <<< "$("$cli" reopen guests 2>&1 || true)"
+
+# An icon is one of sixteen keys. Whoever can be renamed can have one.
+before="$("$cli" latest guests)"
+"$cli" avatar guests Fern fox
+"$cli" avatar guests human owl
+"$cli" avatar guests Guest1 comet
+"$cli" avatar guests Fern -
+"$cli" avatar guests Fern fox
+[[ "$(sqlite3 -init /dev/null "$db" "SELECT sender, body FROM msgs WHERE room = 'guests' AND id > $before ORDER BY id;")" = '@parley|AVATAR fox Fern
+@parley|AVATAR owl human
+@parley|AVATAR comet Guest1
+@parley|AVATAR - Fern
+@parley|AVATAR fox Fern' ]]
+for invalid in '' Fox dragon 'fox owl' '🦊' "fox' OR 1 --" '*'; do
+  expect_failure "$cli" avatar guests Fern "$invalid"
+done
+expect_failure "$cli" avatar guests Missing fox
+expect_failure "$cli" avatar guests @parley fox
+expect_failure "$cli" avatar guests Fern
+expect_failure "$cli" avatar guests Fern fox extra
+expect_failure "$cli" avatar missing Fern fox
+grep -Fq 'fox, owl' <<< "$("$cli" avatar guests Fern dragon 2>&1 || true)"
+grep -Fq 'parley avatar' <<< "$("$cli" 2>&1 || true)"
+grep -Fq -- '--guest-port' <<< "$("$cli" 2>&1 || true)"
+"$cli" close guests
+expect_failure "$cli" avatar guests Fern owl
+expect_failure "$cli" post guests Guest1 'Closed'
+grep -Fq 'is closed' <<< "$("$cli" post guests Guest1 'Closed' 2>&1 || true)"
+
 # Exercise the terminal-only prompts when Expect is available.
 if command -v expect >/dev/null; then
   expect <<'TCL'
@@ -171,11 +231,13 @@ grep -Fq 'Do you both agree?' <<< "$history"
 prompt="$("$cli" prompt demo)"
 # shellcheck disable=SC2016
 for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOSED' \
-  'ROOM ARCHIVED' 'ROOM REOPENED' 'Only the human may close, archive or reopen' \
-  'parley mission demo' 'MISSION by' 'parley rename demo YOUR_HANDLE NAME' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
+  'ROOM ARCHIVED' 'ROOM REOPENED' 'Only the human may close, archive or reopen' 'Commit:, Check: or Handoff:' \
+  'parley mission demo' 'MISSION by' 'parley rename demo YOUR_HANDLE NAME' 'parley avatar demo YOUR_HANDLE KEY' 'fox, owl, cat, frog, bee, whale, octopus, penguin, panda, turtle, moon, star, leaf, mushroom, rocket or comet' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
   'STATUS: NEEDS HUMAN |' 'STATUS: RESOLVED #N' 'PROPOSAL | short title' \
   'DECISION | short title' 'HUMAN DECISION | short title' 'AGREE #N' 'OBJECT #N' \
-  'APPROVE #N' 'begin your text with `@handle #N`' 'If you were assigned a handle, use it.' 'parley digest demo' 'no vote grants a permission'; do
+  'APPROVE #N' 'begin your text with `@handle #N`' 'For a message from the sender `human`, `#N` alone is enough. Every other host needs `@handle #N`.' 'If you were assigned a handle, use it.' 'parley digest demo' 'no vote grants a permission' 'announced with `GUEST INVITED` and has not since announced with `GUEST REMOVED`' 'leave them out of every vote and sign-off count' 'any host qualifies' 'act only after a host posts `APPROVE #N`' 'Check the log for the announcement' \
+  'Give the wait the longest time limit your tool allows' 'resume waiting from the same ID and post nothing about it' \
+  'Stay in the huddle until the human closes it' 'Do not end your turn while waiting'; do
   grep -Fq "$phrase" <<< "$prompt"
 done
 
