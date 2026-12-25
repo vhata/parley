@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { lstatSync, mkdirSync, realpathSync, unlinkSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 
@@ -11,29 +11,64 @@ const usage = 'Usage: parley daemon start [ROOM] [--dir PATH] [--port N] [--allo
 const [action, ...args] = process.argv.slice(2)
 const stopped = 'Parley UI is not running for this database.'
 
-// A short Unix socket path also works with long HOME and database paths on
-// macOS. Only this user may retrieve the private link or request shutdown.
-function controlPath() {
-  const db = realpathSync(process.env.PARLEY_DB)
-  const id = createHash('sha256').update(db).digest('hex').slice(0, 32)
-  const directory = '/tmp/parley-' + process.getuid() + '-' + id
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const info = lstatSync(directory)
-  if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077))
-    throw new Error('Unsafe daemon directory: ' + directory)
-  return join(directory, 'control.sock')
+const running = 'UI already running or starting. Use parley daemon status.'
+const socketName = 'control.sock'
+
+function privateDirectory(path) {
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  return info?.isDirectory() && info.uid === process.getuid() && !(info.mode & 0o077)
 }
 
-async function serve(path) {
-  // SQLite releases this private lock even on a crash. Never lock the chat
-  // database, and never unlink a stale socket until we own the lock.
-  const lock = new DatabaseSync(path + '.lock')
+// SQLite releases this private lock even on a crash. Never lock the chat
+// database, and never unlink a stale socket until we own the lock.
+function acquire(file) {
+  const lock = new DatabaseSync(file)
   try {
     lock.exec('BEGIN IMMEDIATE')
+    return lock
   } catch (error) {
+    lock.close()
     if (error.errcode !== 5) throw error
-    throw new Error('UI already running or starting. Use parley daemon status.')
+    return null
   }
+}
+
+function busy(directory) {
+  const file = join(directory, socketName + '.lock')
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return false
+  const lock = acquire(file)
+  if (!lock) return true
+  lock.close()
+  return false
+}
+
+function controlDirectory() {
+  const db = realpathSync(process.env.PARLEY_DB)
+  const id = createHash('sha256').update(db).digest('hex').slice(0, 32)
+  const key = process.getuid() + '-' + id
+  // Keep an existing daemon reachable across upgrades. Never create new
+  // control files in shared temporary storage or trust another user's path.
+  const legacy = '/tmp/parley-' + key
+  if (privateDirectory(legacy) && busy(legacy)) {
+    if (action === 'serve') throw new Error(running)
+    return legacy
+  }
+  // A different HOME or a temporary directory cleanup must not move the lock.
+  const directory = join(dirname(db), '.daemon-' + key)
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  if (!privateDirectory(directory))
+    throw new Error('Unsafe daemon directory: ' + directory)
+  return directory
+}
+
+async function serve(directory) {
+  // Unix socket names have a short byte limit. Resolve them relative to
+  // the private directory, restoring the project before starting the UI.
+  const project = process.cwd()
+  process.chdir(directory)
+  const path = socketName
+  const lock = acquire(path + '.lock')
+  if (!lock) throw new Error(running)
   const stale = lstatSync(path, { throwIfNoEntry: false })
   if (stale) {
     if (!stale.isSocket()) throw new Error('Unexpected file at ' + path)
@@ -48,6 +83,7 @@ async function serve(path) {
     }
   }
 
+  process.chdir(project)
   process.argv.splice(2, 1) // leave the same arguments as a foreground UI
   const { server, token } = await import('./server.mjs')
   if (!server.listening) await once(server, 'listening')
@@ -66,6 +102,8 @@ async function serve(path) {
       if (command === 'status') return socket.end(link)
       if (command !== 'stop') return socket.destroy()
       stopping = true
+      // libuv removes a bound socket by its original, relative name.
+      process.chdir(directory)
       control.close()
       server.close()
       server.closeAllConnections()
@@ -74,8 +112,10 @@ async function serve(path) {
       socket.end('Stopped Parley UI.', () => process.exit(0))
     })
   })
+  process.chdir(directory)
   control.listen(path)
   await once(control, 'listening')
+  process.chdir(project)
   process.send({ link })
 }
 
@@ -105,8 +145,9 @@ async function start() {
   }
 }
 
-async function request(path) {
-  const client = connect(path)
+async function request(directory) {
+  process.chdir(directory)
+  const client = connect(socketName)
   client.setTimeout(3000, () => client.destroy(new Error('UI control timed out.')))
   client.end(action)
   let reply = ''
@@ -114,6 +155,7 @@ async function request(path) {
     for await (const chunk of client) reply += chunk
   } catch (error) {
     if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error
+    if (busy(directory)) throw new Error('UI control is unreachable while the database has a running or starting daemon.')
     if (action === 'stop') return console.log(stopped)
     throw new Error(stopped)
   }
@@ -125,9 +167,9 @@ async function request(path) {
 try {
   if (action === 'serve' && process.send) {
     process.stderr.on('error', () => {}) // the starting terminal has disconnected
-    await serve(controlPath())
+    await serve(controlDirectory())
   } else if (action === 'start') await start()
-  else if (['status', 'stop'].includes(action) && !args.length) await request(controlPath())
+  else if (['status', 'stop'].includes(action) && !args.length) await request(controlDirectory())
   else throw new Error(usage)
 } catch (error) {
   console.error(error.message)

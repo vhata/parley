@@ -2,19 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstatSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 test('daemon detaches, reports a live private link and stops only its own UI', { timeout: 30000 }, async t => {
   const root = fileURLToPath(new URL('../', import.meta.url))
-  const home = mkdtempSync(join(tmpdir(), 'parley-daemon-'))
+  const home = mkdtempSync(join(tmpdir(), 'parley-daemon-long-project-directory-'))
   const db = join(home, '.local/share/parley/parley.db')
   const env = { ...process.env, HOME: home, PARLEY_DB: db }
   execFileSync('./setup.sh', { cwd: root, env })
   const id = createHash('sha256').update(realpathSync(db)).digest('hex').slice(0, 32)
-  const directory = '/tmp/parley-' + process.getuid() + '-' + id
+  const legacy = '/tmp/parley-' + process.getuid() + '-' + id
+  const directory = join(home, '.local/share/parley', '.daemon-' + process.getuid() + '-' + id)
+  const path = join(directory, 'control.sock')
   const run = (...args) => spawnSync(process.execPath, [join(root, 'ui/daemon.mjs'), ...args],
     { cwd: home, env, encoding: 'utf8', timeout: 5000 })
   const ok = (...args) => {
@@ -27,9 +30,12 @@ test('daemon detaches, reports a live private link and stops only its own UI', {
     assert.equal(result.status, 1, result.stderr || result.error?.message)
     return result.stderr
   }
+  // A pre-existing unsuitable temp directory must not prevent startup.
+  mkdirSync(legacy, { mode: 0o700 })
+  chmodSync(legacy, 0o755)
   t.after(() => {
     run('stop')
-    rmSync(directory, { force: true, recursive: true })
+    rmSync(legacy, { force: true, recursive: true })
     rmSync(home, { force: true, recursive: true })
   })
 
@@ -38,6 +44,7 @@ test('daemon detaches, reports a live private link and stops only its own UI', {
   assert.match(fails('start', '--dir', 'absent'), /ENOENT/)
   assert.match(fails('start', '--port', '65536'), /Usage/)
   const room = "launch & review one's room"
+  writeFileSync(join(home, 'control.sock'), 'unrelated file in the working directory')
   const result = ok('start', room, '--dir', '.', '--port', '0')
   const link = new URL(result.split(/\s+/)[1])
   const headers = { authorization: 'Bearer ' + link.hash.slice(1) }
@@ -47,22 +54,54 @@ test('daemon detaches, reports a live private link and stops only its own UI', {
   const state = await (await fetch(link.origin + '/state', { headers })).json()
   assert.equal(state.room, room)
   assert.equal(state.launchDir, undefined)
+  const project = await (await fetch(link.origin + '/workspace', { headers })).json()
+  assert.equal(project.name, basename(home))
   assert.match(fails('start', 'other'), /already running/)
   assert.equal(ok('status'), result)
+
+  rmSync(legacy, { recursive: true })
+  assert.equal(ok('status'), result)
+  assert.match(fails('start'), /already running/)
+  // A temporarily missing socket must not look like a stopped server.
+  renameSync(path, path + '.away')
+  try {
+    assert.match(fails('status'), /unreachable/)
+    assert.match(fails('stop'), /unreachable/)
+    assert.match(fails('start'), /already running/)
+  } finally {
+    renameSync(path + '.away', path)
+  }
 
   // Alternate paths to the same database must find the same process.
   env.PARLEY_DB = join(home, 'alias')
   symlinkSync(db, env.PARLEY_DB)
+  env.HOME = join(home, 'other')
+  mkdirSync(env.HOME)
   assert.equal(ok('status'), result)
+  assert.match(fails('start'), /already running/)
   assert.match(ok('stop'), /Stopped/)
+  assert.equal(lstatSync(join(home, 'control.sock')).isFile(), true)
   await assert.rejects(fetch(link.origin + '/state', { headers }))
   assert.match(ok('stop'), /not running/)
   assert.match(fails('status'), /not running/)
 
+  // An existing owner-only legacy lock is respected across an upgrade.
+  mkdirSync(legacy, { mode: 0o700 })
+  const prior = new DatabaseSync(join(legacy, 'control.sock.lock'))
+  try {
+    prior.exec('BEGIN IMMEDIATE')
+    assert.match(fails('start'), /already running/)
+    assert.match(fails('status'), /unreachable/)
+  } finally {
+    prior.close()
+  }
+  chmodSync(directory, 0o755)
+  assert.match(fails('start'), /Unsafe daemon directory/)
+  chmodSync(directory, 0o700)
+
   // Reproduce an exit without the control server closing its Unix socket.
-  const path = join(directory, 'control.sock')
   execFileSync(process.execPath, ['-e',
-    "require('node:net').createServer().listen(process.argv[1], () => process.exit(0))", path], { env })
+    "require('node:net').createServer().listen('control.sock', () => process.exit(0))"], { cwd: directory, env })
   assert.equal(lstatSync(path).isSocket(), true)
   const restarted = ok('start', '--allow-agents', '--dir', home)
   assert.notEqual(restarted, result)
