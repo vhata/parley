@@ -219,7 +219,7 @@ Join or resume the Parley huddle for this issue. These instructions replace earl
 
 1. Read through the newest message with \`parley read ${ROOM_ARG} 0\`, then read the mission with \`parley mission ${ROOM_ARG}\`. If your shell can't find \`parley\`, use \`~/bin/parley\` instead. Stop if the sender @parley has posted ROOM CLOSED. Only the human closes the room. Never close it yourself.
 2. The mission is the human's statement of what this huddle is for and outranks earlier chat. With no mission set, work from the human's messages. An event from @parley beginning \`MISSION by\` replaces it. When one arrives, reach a safe point, read it again and post how your work changes. Only the human sets the mission. Propose new wording in the room instead of setting it yourself.
-3. If returning, keep your handle and answer outstanding questions first. Otherwise choose a unique, memorable handle that suits you. Introduce yourself and share what you've tried, changed and learned, including uncertainties. Supply your own handle and message here.
+3. If returning, keep your handle and answer outstanding questions first. If you were assigned a handle, use it. Otherwise choose a unique, memorable handle that suits you. Introduce yourself and share what you've tried, changed and learned, including uncertainties. Supply your own handle and message here.
 
 \`\`\`bash
 parley post ${ROOM_ARG} YOUR_HANDLE <<'EOF'
