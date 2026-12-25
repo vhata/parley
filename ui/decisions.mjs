@@ -214,6 +214,17 @@ const clip = (text, most) => {
   const flat = String(text).replace(/\s+/g, ' ').trim()
   return flat.length > most ? flat.slice(0, most - 1).trimEnd() + '…' : flat
 }
+// A long text keeps its leading whole sentences when any fit, and otherwise
+// stops between words.
+const excerpt = (text, most) => {
+  const flat = String(text).replace(/\s+/g, ' ').trim()
+  if (flat.length <= most) return flat.replace(/([^.!?…])$/, '$1.')
+  const head = flat.slice(0, most)
+  const sentence = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '))
+  if (sentence > most / 3) return head.slice(0, sentence + 1) + ' …'
+  const word = head.slice(0, most - 1).lastIndexOf(' ')
+  return (word > most / 3 ? head.slice(0, word) : head.slice(0, most - 1)).trimEnd() + '…'
+}
 const several = (list, most = 24) => list.length > 3 ? `${list.length} agents` : list.length > 1
   ? list.slice(0, -1).map(name => clip(name, most)).join(', ') + ' and ' + clip(list.at(-1), most) : clip(list[0], most)
 
@@ -224,7 +235,7 @@ const several = (list, most = 24) => list.length > 3 ? `${list.length} agents` :
 function summarize(data, reports, current, shared) {
   const out = [], who = shared ? 'a host' : 'you', whose = shared ? "a host's" : 'your'
   if (!data.last) return out
-  if (data.mission) out.push('Mission: ' + clip(data.mission.text, 140).replace(/([^.!?…])$/, '$1.'))
+  if (data.mission) out.push('Mission: ' + excerpt(data.mission.text, 140))
   else out.push('No mission is set.')
   if (data.state !== 'open') out.push(`The room is ${data.state}.`)
 
