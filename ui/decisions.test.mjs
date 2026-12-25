@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { describe, digest, markdown, markerOf, needed } from './decisions.mjs'
+import { people } from './view.js'
 
 // Builds a log from [sender, body] pairs, numbering messages from 1.
 const log = (...rows) => rows.map(([sender, body], index) =>
@@ -337,4 +338,17 @@ test('choosing an icon is a readable event that adds no voter', () => {
   assert.deepEqual(result.people, ['human'])
   assert.deepEqual(result.milestones.slice(1).map(describe),
     ['Pip chose the fox icon', 'Host reset the icon', 'Nobody chose the owl icon'])
+})
+
+test('reissuing a link repeats the invitation without adding a second person', () => {
+  const rows = log(hello('Pip'), ['@parley', 'GUEST INVITED Guest1'], ['Guest1', 'Hello'],
+    ['@parley', 'GUEST INVITED Guest1'], ['Guest1', 'Back again'], ['@parley', 'GUEST REMOVED Guest1'],
+    ['@parley', 'GUEST INVITED Guest1'], ['Guest1', 'AGREE #1'])
+  const result = digest(rows)
+  assert.deepEqual(result.people, ['human', 'Guest1'])
+  assert.deepEqual(result.agents, ['Pip'])
+  assert.deepEqual(result.milestones.map(describe), ['Pip joined', 'Guest1 was invited as a guest',
+    'Guest1 joined as a guest', 'Guest1 was invited as a guest', 'Guest access ended for Guest1',
+    'Guest1 was invited as a guest'])
+  assert.deepEqual([...people(rows)], [['human', 'host'], ['Guest1', 'guest']])
 })
