@@ -473,7 +473,8 @@ test('the summary is one short paragraph from the log alone', () => {
     'The room is closed.',
     '3 agents: 1 working, 1 waiting for a host, 1 without a status.',
     'Latest report, from Wren at #10: “A token”.',
-    'Proposal #8, “Importer with tests”, is agreed by every agent.'
+    'Proposal #8, “Importer with tests”, is agreed by every agent.',
+    'Decision #6, “Buy credits”, was left unsettled when the room closed.'
   ])
   // One agent, a verdict still owed, and a request instead of a decision.
   assert.deepEqual(digest(log(['Pip', 'STATUS: NEEDS HUMAN | A token'], ['Pip', 'PROPOSAL | x'])).summary,
@@ -539,4 +540,27 @@ test('agents that never reported are described in a sentence', () => {
   assert.equal(digest(log(hello('Pip'), hello('Wren'), hello('Moth'))).summary[1], 'None of the 3 agents has reported a status.')
   assert.equal(digest(log(hello('Pip'))).summary[1], 'The 1 agent has not reported a status.')
   assert.equal(digest(log(hello('Pip'), ['Wren', 'STATUS: WORKING | x'])).summary[1], '2 agents: 1 without a status, 1 working.')
+})
+
+test('a closed room reports what was left unsettled and asks for nothing', () => {
+  const rows = [['Pip', 'HUMAN DECISION | Pay'], ['Wren', 'AGREE #1']]
+  for (const [event, state] of [['ROOM CLOSED', 'closed'], ['ROOM ARCHIVED', 'archived']]) {
+    assert.deepEqual(digest(log(...rows, ['@parley', 'ROOM CLOSED'], ['@parley', event])).summary, [
+      'No mission is set.', `The room is ${state}.`, 'None of the 2 agents has reported a status.',
+      'Decision #1, “Pay”, was left unsettled when the room closed.'
+    ])
+  }
+  // A lone agent's decision is not "being voted on" once nobody can post.
+  assert.equal(digest(log(['Pip', 'DECISION | Alone'], ['@parley', 'ROOM CLOSED'])).summary.at(-1),
+    'Decision #1, “Alone”, was left unsettled when the room closed.')
+  // Several are counted, whichever came last and whatever else was settled.
+  const many = digest(log(...rows, ['Pip', 'DECISION | Voting'], ['Pip', 'DECISION | Done'], ['Wren', 'AGREE #4'],
+    ['@parley', 'ROOM CLOSED'])).summary
+  assert.equal(many.at(-1), '2 decisions were left unsettled when the room closed.')
+  // With nothing unsettled the newest decision keeps its ending.
+  assert.deepEqual(digest(log(...rows, ['human', 'APPROVE #1'], ['@parley', 'ROOM CLOSED'])).summary.slice(-1),
+    ['Decision #1, “Pay”, was approved.'])
+  // Reopened, the room asks again.
+  assert.equal(digest(log(...rows, ['@parley', 'ROOM CLOSED'], ['@parley', 'ROOM REOPENED'])).summary.at(-1),
+    'Decision #1, “Pay”, needs your answer.')
 })
