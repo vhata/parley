@@ -137,6 +137,9 @@ export function digest(messages) {
   }
 
   for (const item of [...decisions, ...proposals]) delete item.votes
+  // With nobody left to ask, an open decision can only move if another
+  // agent joins or the human settles it.
+  for (const decision of decisions) decision.stalled = decision.state === 'open' && !decision.owed.length
   const waiting = agents.filter(name => reports.get(name)?.label === 'NEEDS HUMAN')
     .map(name => ({ agent: name, ...reports.get(name) }))
   return { mission, last, agents, waiting, decisions, proposals, milestones }
@@ -151,7 +154,8 @@ const oneLine = plain
 
 function decisionLine(d) {
   const votes = `Agree: ${names(d.agree)}. Object: ${names(d.object)}.`
-  const end = d.settled ? `${d.state} at #${d.settled.id}` : `open, ${d.agree.length} of ${d.needed} needed, waiting on ${names(d.owed)}`
+  const wait = d.stalled ? 'no other agent has joined to vote' : `waiting on ${names(d.owed)}`
+  const end = d.settled ? `${d.state} at #${d.settled.id}` : `open, ${d.agree.length} of ${d.needed} needed, ${wait}`
   return `- #${d.id} **${oneLine(d.title) || 'Untitled'}** (${d.gated ? 'human decides, ' : ''}opened by ${plain(d.by)}): ${end}. ${votes}`
 }
 
@@ -193,6 +197,8 @@ export function markdown(room, data) {
   const asks = [
     ...data.decisions.filter(d => d.state === 'awaiting human')
       .map(d => `- Decision #${d.id} awaits your APPROVE or DECLINE: ${oneLine(d.title)}`),
+    ...data.decisions.filter(d => d.stalled)
+      .map(d => `- Decision #${d.id} has no second agent to vote on it. You can settle it with APPROVE #${d.id} or DECLINE #${d.id}: ${oneLine(d.title)}`),
     ...data.waiting.map(w => `- ${plain(w.agent)} asked at #${w.id}: ${plain(w.detail || 'no detail given')}`)
   ]
   out.push('## Needs you', '', ...(asks.length ? asks : ['Nothing.']), '')

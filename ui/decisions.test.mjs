@@ -231,3 +231,19 @@ test('only a real status line lets a marker sit on the second line', () => {
   const data = digest(log(hello('A'), hello('B'), ['A', 'DECISION | Pivot'], ['B', 'STATUS: example\nAGREE #3']))
   assert.equal(data.decisions[0].state, 'open')
 })
+
+test('a decision nobody else can vote on is put in front of the human', () => {
+  for (const kind of ['DECISION', 'HUMAN DECISION']) {
+    const data = digest(log(hello('A'), ['A', kind + ' | Buy credits']))
+    assert.deepEqual([data.decisions[0].state, data.decisions[0].owed, data.decisions[0].needed], ['open', [], 2])
+    const text = markdown('r', data)
+    assert.doesNotMatch(text, /waiting on nobody/)
+    assert.doesNotMatch(text, /## Needs you\n\nNothing\./)
+    assert.match(text, /## Needs you\n\n- Decision #2 has no second agent to vote on it\. You can settle it with APPROVE #2 or DECLINE #2: Buy credits\n/)
+    assert.match(text, /open, 1 of 2 needed, no other agent has joined to vote\. Agree: A\. Object: nobody\./)
+  }
+  // Once someone else can vote, it is theirs to answer and not the human's.
+  const joined = markdown('r', digest(log(hello('A'), ['A', 'DECISION | Pivot'], hello('B'))))
+  assert.match(joined, /## Needs you\n\nNothing\./)
+  assert.match(joined, /open, 1 of 2 needed, waiting on B\./)
+})
