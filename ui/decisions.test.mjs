@@ -329,3 +329,12 @@ test('a log with no guest events reads as it did before guests existed', () => {
   assert.equal(result.decisions[0].state, 'carried')
   assert.doesNotMatch(markdown('test', result), /People:/)
 })
+
+test('choosing an icon is a readable event that adds no voter', () => {
+  const result = digest(log(hello('Pip'), ['@parley', 'AVATAR fox Pip'], ['@parley', 'AVATAR - human'],
+    ['@parley', 'AVATAR owl Nobody']))
+  assert.deepEqual(result.agents, ['Pip'])
+  assert.deepEqual(result.people, ['human'])
+  assert.deepEqual(result.milestones.slice(1).map(describe),
+    ['Pip chose the fox icon', 'Host reset the icon', 'Nobody chose the owl icon'])
+})

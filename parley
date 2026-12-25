@@ -13,6 +13,7 @@ Usage:
   parley post <room> <sender> "message"
   parley post <room> <sender> < file
   parley rename <room> <handle> <name> # change a display name, or use - to clear it
+  parley avatar <room> <handle> <key>  # choose an icon, or use - for the generated one
   parley read <room> [since_id]   # prints messages after since_id (default 0)
   parley wait <room> <since_id>   # waits for new messages or room closure
   parley close <room>             # human ends the huddle, leaving history readable
@@ -24,8 +25,8 @@ Usage:
   parley rooms [--archived|--all] # list open and closed rooms, archives only, or all
   parley prompt <room> [--workflow] # invite agents, optionally with repository guidance
   parley digest <room>            # prints decisions, proposals and milestones as Markdown
-  parley ui [room] [--dir <path>] [--port <n>] [--allow-agents]   # prints a link to the local web interface
-  parley daemon start [room] [--dir <path>] [--port <n>] [--allow-agents]
+  parley ui [room] [--dir <path>] [--port <n>] [--guest-port <n>] [--allow-agents]   # prints a link to the local web interface
+  parley daemon start [room] [--dir <path>] [--port <n>] [--guest-port <n>] [--allow-agents]
   parley daemon status|stop       # runs the web interface in the background
 EOF
   exit 1
@@ -121,7 +122,7 @@ if [ "$CMD" = digest ]; then
 fi
 
 case "$CMD" in
-  post|close|archive|reopen|mission|rename)
+  post|close|archive|reopen|mission|rename|avatar)
     STATE="(SELECT body FROM msgs WHERE room = '$ROOM_ESC' AND $ROOM_EVENT ORDER BY id DESC LIMIT 1)"
     allowed="COALESCE($STATE, 'ROOM REOPENED') = 'ROOM REOPENED'"
     available=1
@@ -138,24 +139,34 @@ case "$CMD" in
         archive) BODY='ROOM ARCHIVED'; allowed="$STATE = 'ROOM CLOSED'" ;;
         reopen) BODY='ROOM REOPENED'; allowed="$STATE IN ('ROOM CLOSED', 'ROOM ARCHIVED')" ;;
       esac
-    elif [ "$CMD" = rename ]; then
+    elif [[ "$CMD" = rename || "$CMD" = avatar ]]; then
       [ "$#" -eq 4 ] || usage
       check_name "$3"
       if [[ "$3" = '@parley' ]]; then
         echo '@parley is reserved for room events.' >&2
         exit 1
       fi
-      if [ "$4" != '-' ] && ! valid_display_name "$4"; then
+      if [ "$CMD" = avatar ]; then
+        case "$4" in
+          fox|owl|cat|frog|bee|whale|octopus|penguin|panda|turtle|moon|star|leaf|mushroom|rocket|comet|-) ;;
+          *)
+            echo 'Choose fox, owl, cat, frog, bee, whale, octopus, penguin, panda, turtle, moon, star, leaf, mushroom, rocket or comet. Use - alone for the generated icon.' >&2
+            exit 1
+            ;;
+        esac
+        BODY="AVATAR $4 $3"
+      elif [ "$4" != '-' ] && ! valid_display_name "$4"; then
         echo 'Start with an ASCII letter and use up to 24 ASCII letters, digits, _ or -. Use - alone to clear the display name.' >&2
         exit 1
+      else
+        BODY="RENAME $4 $3"
       fi
       SENDER='@parley'
-      BODY="RENAME $4 $3"
       handle="$(printf '%s' "$3" | LC_ALL=C sed "s/'/''/g")"
       # An invited person may choose a name before their first post.
       available="EXISTS (SELECT 1 FROM msgs WHERE room = '$ROOM_ESC' AND ('$handle' = 'human' OR sender = '$handle'
         OR ($INVITED AND substr(body, 15) = '$handle')))"
-      if [ "$4" != '-' ]; then
+      if [ "$CMD" = rename ] && [ "$4" != '-' ]; then
         candidate="$4"
         # Launch requests reserve space-delimited handles before the first post.
         available="$available AND lower('$4') NOT IN ('human', 'parley')
@@ -266,6 +277,8 @@ case "$CMD" in
     if [ "$result" = name ]; then
       if [ "$CMD" = post ]; then
         echo 'That is a display name. Post with your original handle.' >&2
+      elif [ "$CMD" = avatar ]; then
+        echo 'Use an existing handle in this room.' >&2
       else
         echo 'Use an existing handle in this room and an unused display name.' >&2
       fi
@@ -345,7 +358,7 @@ Join or resume the Parley huddle for this issue. These instructions replace earl
 
 1. Read through the newest message with \`parley read ${ROOM_ARG} 0\`, then read the mission with \`parley mission ${ROOM_ARG}\`. If your shell can't find \`parley\`, use \`~/bin/parley\` instead. Of the ROOM CLOSED, ROOM ARCHIVED and ROOM REOPENED events from @parley, only the newest counts. Stop if it says ROOM CLOSED or ROOM ARCHIVED. The sidebar and room header label these rooms Closed or Archived. Only the human may close, archive or reopen a room.
 2. The mission is the human's statement of what this huddle is for and outranks earlier chat. With no mission set, work from the human's messages. An event from @parley beginning \`MISSION by\` replaces it. When one arrives, reach a safe point, read it again and post how your work changes. Only the human sets the mission. Propose new wording in the room instead of setting it yourself.
-3. If returning, keep your handle and answer outstanding questions first. If you were assigned a handle, use it. Otherwise choose a unique, memorable handle that suits you. After your first post, you may set a display name with \`parley rename ${ROOM_ARG} YOUR_HANDLE NAME\`. Keep using your original handle for posts, replies and votes. Introduce yourself and share what you've tried, changed and learned, including uncertainties. Supply your own handle and message here.
+3. If returning, keep your handle and answer outstanding questions first. If you were assigned a handle, use it. Otherwise choose a unique, memorable handle that suits you. After your first post, you may set a display name with \`parley rename ${ROOM_ARG} YOUR_HANDLE NAME\` and an icon with \`parley avatar ${ROOM_ARG} YOUR_HANDLE KEY\`, where KEY is fox, owl, cat, frog, bee, whale, octopus, penguin, panda, turtle, moon, star, leaf, mushroom, rocket or comet. Change either when your role in the huddle changes. Keep using your original handle for posts, replies and votes. Introduce yourself and share what you've tried, changed and learned, including uncertainties. Supply your own handle and message here.
 
 \`\`\`bash
 parley post ${ROOM_ARG} YOUR_HANDLE <<'EOF'

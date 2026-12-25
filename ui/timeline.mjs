@@ -1,9 +1,13 @@
-import { guestOf, missionOf, renameOf, replyOf, statusOf } from './view.js'
+import { avatarOf, guestOf, missionOf, renameOf, replyOf, statusOf } from './view.js'
 import { markerOf } from './decisions.mjs'
 
 const reports = { WORKING: 'work', REVIEWING: 'review', 'NEEDS HUMAN': 'help', RESOLVED: 'resolved' }
 const first = text => text.trim().split('\n', 1)[0].trim()
 const short = text => text.length > 180 ? text.slice(0, 179).replace(/[\uD800-\uDBFF]$/, '') + '…' : text
+
+const alone = '(?![\\w/-]|\\.\\w)'
+const prose = new RegExp('\\b(?:commit|revision|sha)[: ]+([a-f0-9]{7,40})\\b|`([a-f0-9]{7,40})`' +
+  '|(?<![\\w./-])([a-f0-9]{40})' + alone + '|\\b(?:at|from|to) ([a-f0-9]{7,40})' + alone, 'gi')
 
 // Only direct reports, never a Git lookup or an assertion that a check passed.
 // Bound the preview. The source message always retains the complete evidence.
@@ -33,10 +37,13 @@ function evidenceOf(body) {
       continue
     }
     // Older posts often mention a commit in prose instead of a dedicated line.
-    for (const match of line.matchAll(/\b(?:commit|revision|sha)[: ]+([a-f0-9]{7,40})\b|`([a-f0-9]{7,40})`/gi)) {
+    // Besides a labelled or quoted hash, a complete one stands on its own
+    // and a shorter one needs "at", "from" or "to" before it. A hash inside
+    // a handle, a path or a longer word is never one of these.
+    for (const match of line.matchAll(prose)) {
       if (items.length >= 12) break
-      const hash = (match[1] || match[2]).toLowerCase()
-      if (match[2] && (!/\d/.test(hash) || !/[a-f]/.test(hash))) continue
+      const hash = (match[1] || match[2] || match[3] || match[4]).toLowerCase()
+      if (!match[1] && (!/\d/.test(hash) || !/[a-f]/.test(hash))) continue
       commit(hash)
     }
   }
@@ -89,7 +96,7 @@ export function timeline(messages) {
       const guest = guestOf(message)
       if (guest && !guest.removed) guests.add(guest.handle)
       const title = mission ? mission.by + ' · ' + first(mission.text)
-        : renameOf(message)?.text ?? guest?.text ?? first(body)
+        : renameOf(message)?.text ?? guest?.text ?? avatarOf(message)?.text ?? first(body)
       return { id, ts, sender, kind: mission ? 'mission' : 'event', title: short(title), evidence: [] }
     }
     const marker = markerOf(body)

@@ -127,7 +127,32 @@ expect_failure "$cli" rename guests Fern Guest1
 # A room with no events yet has nothing to archive or reopen.
 grep -Fq 'Only closed rooms' <<< "$("$cli" archive untouched 2>&1 || true)"
 grep -Fq 'Only closed or archived rooms' <<< "$("$cli" reopen guests 2>&1 || true)"
+
+# An icon is one of sixteen keys. Whoever can be renamed can have one.
+before="$("$cli" latest guests)"
+"$cli" avatar guests Fern fox
+"$cli" avatar guests human owl
+"$cli" avatar guests Guest1 comet
+"$cli" avatar guests Fern -
+"$cli" avatar guests Fern fox
+[[ "$(sqlite3 -init /dev/null "$db" "SELECT sender, body FROM msgs WHERE room = 'guests' AND id > $before ORDER BY id;")" = '@parley|AVATAR fox Fern
+@parley|AVATAR owl human
+@parley|AVATAR comet Guest1
+@parley|AVATAR - Fern
+@parley|AVATAR fox Fern' ]]
+for invalid in '' Fox dragon 'fox owl' '🦊' "fox' OR 1 --" '*'; do
+  expect_failure "$cli" avatar guests Fern "$invalid"
+done
+expect_failure "$cli" avatar guests Missing fox
+expect_failure "$cli" avatar guests @parley fox
+expect_failure "$cli" avatar guests Fern
+expect_failure "$cli" avatar guests Fern fox extra
+expect_failure "$cli" avatar missing Fern fox
+grep -Fq 'fox, owl' <<< "$("$cli" avatar guests Fern dragon 2>&1 || true)"
+grep -Fq 'parley avatar' <<< "$("$cli" 2>&1 || true)"
+grep -Fq -- '--guest-port' <<< "$("$cli" 2>&1 || true)"
 "$cli" close guests
+expect_failure "$cli" avatar guests Fern owl
 expect_failure "$cli" post guests Guest1 'Closed'
 grep -Fq 'is closed' <<< "$("$cli" post guests Guest1 'Closed' 2>&1 || true)"
 
@@ -207,7 +232,7 @@ prompt="$("$cli" prompt demo)"
 # shellcheck disable=SC2016
 for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOSED' \
   'ROOM ARCHIVED' 'ROOM REOPENED' 'Only the human may close, archive or reopen' 'Commit:, Check: or Handoff:' \
-  'parley mission demo' 'MISSION by' 'parley rename demo YOUR_HANDLE NAME' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
+  'parley mission demo' 'MISSION by' 'parley rename demo YOUR_HANDLE NAME' 'parley avatar demo YOUR_HANDLE KEY' 'fox, owl, cat, frog, bee, whale, octopus, penguin, panda, turtle, moon, star, leaf, mushroom, rocket or comet' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
   'STATUS: NEEDS HUMAN |' 'STATUS: RESOLVED #N' 'PROPOSAL | short title' \
   'DECISION | short title' 'HUMAN DECISION | short title' 'AGREE #N' 'OBJECT #N' \
   'APPROVE #N' 'begin your text with `@handle #N`' 'If you were assigned a handle, use it.' 'parley digest demo' 'no vote grants a permission'; do

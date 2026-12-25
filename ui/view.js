@@ -121,6 +121,23 @@ export function renameOf({ sender, body }) {
   return { handle, name, text }
 }
 
+// The icons anyone may choose in place of the generated one. `parley avatar`
+// accepts the same keys.
+export const icons = new Map(Object.entries({
+  fox: '🦊', owl: '🦉', cat: '🐱', frog: '🐸', bee: '🐝', whale: '🐋', octopus: '🐙', penguin: '🐧',
+  panda: '🐼', turtle: '🐢', moon: '🌙', star: '⭐', leaf: '🍃', mushroom: '🍄', rocket: '🚀', comet: '☄️'
+}))
+
+// The newest event for a handle decides its icon, and "-" restores the
+// generated one. A handle may contain spaces, so it comes last.
+export function avatarOf({ sender, body }) {
+  const match = sender === '@parley' && /^AVATAR (-|[a-z]+) ([^\r\n]+)$/.exec(body)
+  if (!match || (match[1] !== '-' && !icons.has(match[1]))) return
+  const [, key, handle] = match
+  const subject = handle === 'human' ? 'Host' : handle
+  return { handle, key, text: key === '-' ? subject + ' reset the icon' : subject + ' chose the ' + key + ' icon' }
+}
+
 // The host's interface records each personal link it issues and revokes.
 // The handle follows the display-name rule, so it holds no spaces.
 export function guestOf({ sender, body }) {
@@ -196,7 +213,8 @@ export function roster(messages) {
     Number(b.report?.label === 'NEEDS HUMAN') - Number(a.report?.label === 'NEEDS HUMAN'))
 }
 
-export function swarm(agents, select, invite, displayName) {
+// `icon` may return a node for a handle that chose its own icon.
+export function swarm(agents, select, invite, displayName, icon) {
   const box = $('network')
   box.replaceChildren()
   if (!agents.length) {
@@ -216,7 +234,7 @@ export function swarm(agents, select, invite, displayName) {
     box.append(node)
   }
   const hub = el('div', 'hub')
-  hub.append(avatar('human'))
+  hub.append(icon?.('human') || avatar('human'))
   hub.title = displayName('human') + ' · host'
   place(hub, 160, 74)
   const slots = [[56, 48], [264, 94], [244, 32], [76, 110], [158, 21], [163, 127]]
@@ -227,7 +245,7 @@ export function swarm(agents, select, invite, displayName) {
     const node = button('', () => select(agent), agent.report?.label === 'NEEDS HUMAN' ? 'help' : '')
     node.title = displayName(agent.name)
     node.setAttribute('aria-label', 'Message ' + node.title)
-    node.append(avatar(agent.name))
+    node.append(icon?.(agent.name) || avatar(agent.name))
     place(node, x, y)
   })
 }

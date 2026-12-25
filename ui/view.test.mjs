@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { guestOf, lanes, messageParts, missionOf, people, renameOf, replyOf, roster, withReply } from './view.js'
+import { avatarOf, guestOf, icons, lanes, messageParts, missionOf, people, renameOf, replyOf, roster, withReply } from './view.js'
 import { markerOf } from './decisions.mjs'
 
 test('a reply names an earlier message and its exact sender in this room', () => {
@@ -107,4 +107,17 @@ test('a rename by the host names the host, since a guest may read it', () => {
   assert.equal(renameOf({ sender: '@parley', body: 'RENAME Jo human' }).text, 'Host set the display name to Jo')
   assert.equal(renameOf({ sender: '@parley', body: 'RENAME - human' }).text, 'Host reset the display name')
   assert.equal(renameOf({ sender: '@parley', body: 'RENAME Sam Guest1' }).text, 'Guest1 set the display name to Sam')
+})
+
+test('an icon is one of a fixed set, chosen for a handle and reset with a dash', () => {
+  const event = body => ({ sender: '@parley', body })
+  assert.equal(icons.size, 16)
+  assert.equal(icons.get('fox'), '🦊')
+  assert.deepEqual(avatarOf(event('AVATAR fox Scout One')), { handle: 'Scout One', key: 'fox', text: 'Scout One chose the fox icon' })
+  assert.deepEqual(avatarOf(event('AVATAR - human')), { handle: 'human', key: '-', text: 'Host reset the icon' })
+  assert.equal(avatarOf(event('AVATAR owl human')).text, 'Host chose the owl icon')
+  for (const body of ['AVATAR dragon Pip', 'AVATAR Fox Pip', 'AVATAR fox', 'AVATAR fox ', 'AVATAR  fox Pip',
+    'AVATAR fox Pip\nMoss', 'AVATAR constructor Pip', 'avatar fox Pip', 'AVATAR 🦊 Pip'])
+    assert.equal(avatarOf(event(body)), undefined, body)
+  assert.equal(avatarOf({ sender: 'Pip', body: 'AVATAR fox Pip' }), undefined)
 })

@@ -146,3 +146,26 @@ test('a guest is a person: their markers are messages and only the host approves
   assert.equal(entries[7].ref, 2)
   assert.deepEqual(entries[7].evidence, [{ label: 'Commit', value: '0123abc' }])
 })
+
+test('an icon change reads as an event', () => {
+  const [entry] = timeline([post(1, '@parley', 'AVATAR moon Pip')])
+  assert.deepEqual(entry, { id: 1, ts, sender: '@parley', kind: 'event', title: 'Pip chose the moon icon', evidence: [] })
+})
+
+test('older posts that name a full commit, or one after at, from or to, report it', () => {
+  const full = '6f6e559005f686a944e8a576e0d19a0e69757b71', other = 'edc708cb0bd1942f2e8ca3dc1090be6a7cd98f7e'
+  const values = body => timeline([post(1, 'Pip', body)])[0].evidence.map(e => e.label + ' ' + e.value)
+  assert.deepEqual(values('PROPOSED RESOLUTION for Jaunty at ' + full + ' on feature/travel'), ['Commit ' + full])
+  assert.deepEqual(values('Fast-forward main from ' + other + ' to b6d65bd, then From 0aabbcc.'),
+    ['Commit ' + other, 'Commit b6d65bd', 'Commit 0aabbcc'])
+  assert.deepEqual(values('HEAD ' + full + ' (' + other + '), again at 6f6e559'), ['Commit ' + full, 'Commit ' + other])
+  // A short run of hex with no cue, a handle, a path, a number and a word are not commits.
+  for (const body of ['Unlabeled ae003d1 and b6d65bd.', 'Ask codex-147a266e5fbf or claude-67c3085ed049',
+    'Agent codex-' + full + ' and x' + full + ' and ' + full + '9', 'See .git/objects/' + full + ' and ' + full + '/README and ' + full + '.patch',
+    'Moved to 1234567 and at 20261225 from 0000000', 'Went to defaced and from acceded to decade', 'Link to ae003d1.js or to ae003d1/x or to ae003d1-old',
+    '> at ' + full, '```\nat ' + full + '\n```', 'A' + 'b'.repeat(40), 'at ' + 'a1'.repeat(21)])
+    assert.deepEqual(values(body), [], body)
+  // No more than a dozen items, however long the post.
+  const many = Array.from({ length: 40 }, (_, i) => 'to ' + String(i).padStart(2, '0') + 'abcde').join(' ')
+  assert.equal(values(many).length, 12)
+})

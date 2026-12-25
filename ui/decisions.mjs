@@ -1,6 +1,6 @@
 // Reads decisions, proposals and milestones out of a room's messages. Pure,
 // so the browser and the command line derive the same answer from one log.
-import { guestOf, missionOf, renameOf, statusOf } from './view.js'
+import { avatarOf, guestOf, missionOf, renameOf, statusOf } from './view.js'
 
 // A marker counts on the first line, or on the second directly after a
 // status line, so a quoted example lower in a message is never a vote.
@@ -94,7 +94,7 @@ export function digest(messages) {
           people.push(guest.handle)
         }
         note(message, /^ROOM (CLOSED|ARCHIVED)$/.test(body) ? 'closed' : 'event', '@parley',
-          renameOf(message)?.text ?? guest?.text ?? firstLine(body))
+          renameOf(message)?.text ?? guest?.text ?? avatarOf(message)?.text ?? firstLine(body))
       }
       continue
     }
