@@ -241,10 +241,11 @@ const wording = {
 
 // One plain-text sentence for a milestone. The caller escapes it for its
 // own output, as markdown() does below.
-// In a room with guests, pass `shared` so the one who approves is called
-// the host: "the human" could be any of several people.
-export const describe = (milestone, shared = false) =>
-  wording[milestone.kind](milestone, shared).replace(/\s+/g, ' ').trim()
+// In a room with guests, pass `true` so the one who approves is called the
+// host: "the human" could be any of several people. Only `true` counts, so
+// the index that Array.map passes as a second argument changes nothing.
+export const describe = (milestone, shared) =>
+  wording[milestone.kind](milestone, shared === true).replace(/\s+/g, ' ').trim()
 
 // The export a person reads, or commits, instead of the whole conversation.
 export function markdown(room, data) {

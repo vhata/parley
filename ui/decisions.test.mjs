@@ -382,3 +382,12 @@ test('an export from a room with guests names the host, since a guest may be rea
   assert.equal(describe(milestone), 'Human approved decision #3: Spend?')
   assert.equal(describe(milestone, true), 'Host approved decision #3: Spend?')
 })
+
+test('describe used as a map callback is not told the room is shared by the index', () => {
+  const milestones = [{ kind: 'joined', who: 'Pip' }, { kind: 'approved', ref: 7, text: 'Ok' },
+    { kind: 'needs human', who: 'Pip', text: 'Key' }]
+  assert.deepEqual(milestones.map(describe), ['Pip joined', 'Human approved decision #7: Ok', 'Pip needs the human: Key'])
+  assert.deepEqual(milestones.map(m => describe(m, true)), ['Pip joined', 'Host approved decision #7: Ok', 'Pip needs the host: Key'])
+  for (const value of [1, 'yes', {}, [], 0, null, undefined, false])
+    assert.equal(describe(milestones[1], value), 'Human approved decision #7: Ok')
+})
