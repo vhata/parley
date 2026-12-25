@@ -150,6 +150,22 @@ test('profile changes honor sender, invitation, pending launch and current CLI a
   assert.equal(client.read(room, 0).messages.at(-1).body, 'RENAME Fern Guest1')
 })
 
+test('launching in an existing room requires a mission or an owner message', t => {
+  const { db, client } = fixture(t)
+  for (const type of ['mission', 'message']) {
+    const room = 'launch-' + type
+    const first = db.prepare("INSERT INTO msgs(room, sender, body) VALUES (?, 'Pip', 'Ready')").run(room)
+    const launch = base => client.prepareRoom(room, '', base, team)
+    assert.throws(() => launch(first.lastInsertRowid), /mission/)
+    const participant = client.invite(room)
+    const chat = client.post({ room, type: 'message', body: 'Start work' }, participant)
+    assert.throws(() => launch(chat.id), /mission/)
+    assert.deepEqual(client.read(room, chat.id).messages, [])
+    const instructions = client.post({ room, type, base: 0, body: 'Review the change' })
+    assert.equal(launch(instructions.id).length, 3)
+  }
+})
+
 test('launches reserve short room handles before posts and avoid every alias and sender', t => {
   const { db, client, path } = fixture(t)
   const second = openRooms(path)

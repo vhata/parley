@@ -240,6 +240,8 @@ test('only the owner can launch enabled, confirmed agents against the current ro
     assert.equal((await request(admin, '/post', { room, type: 'message', body: 'Check this' })).status, 200)
     assert.equal((await request(link, '/create', launch)).status, 409)
     assert.equal((await request(admin, '/create', { ...launch, base: latest() })).status, 403)
+    assert.equal((await request(link, '/create', { ...launch, base: latest() })).status, 400)
+    cli('post', room, 'human', 'Review the change')
     const start = await request(link, '/create', { ...launch, base: latest() })
     assert.equal(start.status, 200)
     assert.deepEqual(await start.json(), { started: 1, failed: 0 })
