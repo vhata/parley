@@ -41,7 +41,11 @@
     <div id="feed" tabindex="0" aria-label="Conversation" role="log"></div>
     <div id="dock">
       <form id="composer">
-        <textarea id="message" rows="1" maxlength="15000" aria-label="Message" placeholder="Message this room" required></textarea>
+        <div id="replying" class="row" hidden>
+          <div id="preview" role="status"></div>
+          <button type="button" id="cancelReply" data-icon="x" aria-label="Cancel reply" title="Cancel reply (Esc)"></button>
+        </div>
+        <textarea id="message" rows="1" maxlength="15000" aria-label="Message" aria-describedby="preview" placeholder="Message this room" required></textarea>
         <div class="row">
           <button type="button" id="mention" title="Mention an agent" aria-label="Mention an agent" data-icon="at"></button>
           <button type="button" id="latest" hidden data-icon="down">Jump to latest</button>

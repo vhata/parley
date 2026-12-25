@@ -68,8 +68,16 @@ article:hover,.member:hover {background:#ffffff04}
 .byline b {font-size:15px;letter-spacing:-.1px}
 time,.id,small {color:var(--muted);font-size:12px}
 .id {font:11px ui-monospace,monospace}
-.reply {margin-left:auto;padding:2px 6px;opacity:0}
-article:hover .reply,.reply:focus-visible {opacity:1}
+.reply {margin-left:auto;padding:4px 6px;gap:5px;font-size:12px;font-weight:550}
+.reply .icon,.quote .icon {width:15px;height:15px}
+.quote {width:100%;justify-content:flex-start;gap:7px;text-align:left;font-size:13px;padding:5px 9px;margin:4px 0;background:#ffffff06;border-left:2px solid #536782;white-space:nowrap}
+.quote b {max-width:30%;flex:none}
+.quote .icon {color:var(--sky)}
+#replying {border-bottom:1px solid #3a4253;margin-bottom:8px;padding-bottom:5px}
+#preview {min-width:0;flex:1}
+#preview .quote {margin:0;padding-left:5px;border:none;background:none}
+#preview .quote:hover {background:#ffffff08}
+#cancelReply {flex:none}
 .body {white-space:pre-wrap;overflow-wrap:anywhere;color:#d9deea;font-size:14.5px;line-height:1.58}
 code,.reference,.mention {display:inline;padding:1px 4px;background:#283348;color:var(--sky);border-radius:4px}
 code {font: .91em ui-monospace,monospace;color:#cbc7fd;background:#2a2c41}
@@ -184,7 +192,7 @@ dialog::backdrop,#shade {background:#050910ab;backdrop-filter:blur(3px)}
   #mission {margin-top:10px;padding:10px 12px}
   #goal,.body {font-size:14px}
   #message,input,textarea {font-size:16px}
-  .reply {opacity:1}
+  .reply {padding:6px}
   article {grid-template-columns:33px minmax(0,1fr);gap:9px}
   .avatar {width:33px;height:33px}
   #dock {padding-bottom:max(10px,env(safe-area-inset-bottom))}

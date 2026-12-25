@@ -1,5 +1,5 @@
-import { $, el, button, icon, avatar, color, messageParts, missionOf, statusOf, roster, swarm, showWorkspace } from './view.js'
-import { digest, describe, markdown } from './decisions.mjs'
+import { $, el, button, icon, avatar, color, messageParts, missionOf, replyOf, statusOf, roster, swarm, showWorkspace, withReply } from './view.js'
+import { digest, describe, markdown, markerOf } from './decisions.mjs'
 
 const token = location.hash.slice(1) || sessionStorage.getItem('key')
 if (location.hash) {
@@ -63,6 +63,8 @@ function dialog(title, items, label, action) {
 $('cancel').onclick = () => $('modal').close()
 
 const drafts = new Map()
+const byId = new Map()
+let replyingTo
 const seen = new Map()
 let rooms = [], room, messages = [], agents = [], mission, launchDir
 let closed = false, sending = false, generation = 0, timer
@@ -109,17 +111,19 @@ function renderRooms() {
 function switchRoom(name) {
   panel()
   if (name === room) return
-  if (room && input.value) drafts.set(room, input.value)
+  if (room && (input.value || replyingTo)) drafts.set(room, { text: input.value, parent: replyingTo })
   else drafts.delete(room)
   generation++
   room = name
   messages = []
+  byId.clear()
   mission = undefined
   closed = Boolean(rooms.find(item => item.room === room)?.closed)
   $('name').textContent = visibleName(room)
   $('search').value = ''
   $('searchbar').hidden = true
-  input.value = drafts.get(name) ?? ''
+  input.value = drafts.get(name)?.text ?? ''
+  setReply(drafts.get(name)?.parent)
   renderRooms()
   render(true)
   sync()
@@ -388,6 +392,8 @@ function jump(id) {
   const msg = $('m' + id)
   if (!msg) return notify('Message #' + id + ' isn’t in this room.')
   msg.scrollIntoView({ block: 'center' })
+  msg.tabIndex = -1
+  msg.focus({ preventScroll: true })
   msg.classList.remove('flash')
   void msg.offsetWidth
   msg.classList.add('flash')
@@ -419,8 +425,9 @@ function messageBody(content) {
       continue
     }
     for (const token of part.text.split(/(#[0-9]+|@[\w.-]+)/g)) {
-      if (/^#\d+$/.test(token)) text.append(button(token, () => jump(Number(token.slice(1))), 'reference'))
-      else if (token.startsWith('@')) text.append(el('span', 'mention', token))
+      if (/^#\d+$/.test(token) && byId.has(Number(token.slice(1)))) {
+        text.append(button(token, () => jump(Number(token.slice(1))), 'reference'))
+      } else if (token.startsWith('@')) text.append(el('span', 'mention', token))
       else text.append(token)
     }
   }
@@ -432,6 +439,30 @@ const roomEvents = new Map([
   ['ROOM ARCHIVED', ['folder', 'Room archived']],
   ['ROOM REOPENED', ['refresh', 'Room reopened']]
 ])
+
+function quote(parent, preview = false) {
+  const { sender, id, body } = parent
+  const link = button('', () => jump(id), 'quote', 'reply')
+  link.type = 'button'
+  // Quote one message, even when its author was also replying.
+  const content = replyOf(parent, byId, markerOf(body))?.body ?? body
+  const excerpt = content.replace(/\s+/g, ' ').trim().slice(0, 140)
+  if (preview) link.append('Replying to')
+  link.append(el('b', 'truncate ' + color(sender), visibleName(sender)),
+    el('span', 'id', '#' + id), el('span', 'truncate', excerpt))
+  link.title = 'Go to #' + id + ' by ' + sender
+  return link
+}
+
+function setReply(parent) {
+  replyingTo = parent
+  $('replying').hidden = !parent
+  $('preview').replaceChildren(...(parent ? [quote(parent, true)] : []))
+}
+$('cancelReply').onclick = () => {
+  setReply()
+  input.focus()
+}
 
 function messageNode(msg) {
   const { sender, body, ts, id } = msg
@@ -454,19 +485,26 @@ function messageNode(msg) {
   const report = statusOf(body)
   if (report) head.append(el('span', 'status' + (report.label === 'NEEDS HUMAN' ? ' help' : ''), report.label))
   if (!closed) {
-    const reply = button('', () => {
-      input.value += (input.value ? ' ' : '') + (sender === 'human' ? '' : '@' + sender + ' ') + '#' + id + ' '
-      resize()
+    const reply = button('Reply', () => {
+      const stick = readingEnd()
+      setReply(msg)
+      if (stick) feed.scrollTop = feed.scrollHeight
       input.focus()
     }, 'reply', 'reply')
     reply.title = 'Reply to #' + id
     reply.setAttribute('aria-label', reply.title)
     head.append(reply)
   }
-  // Only strip the status header. Blank lines inside a snippet are content.
-  const content = report ? [report.detail, body.split('\n').slice(1).join('\n')].filter(Boolean).join('\n') : body
+  const reply = replyOf(msg, byId, markerOf(body))
+  const content = reply?.body ?? body
   const column = el('div')
-  column.append(head, messageBody(content))
+  column.append(head)
+  if (reply) column.append(quote(reply.parent))
+  // Blank lines inside a snippet are content.
+  const text = report
+    ? [report.detail, content.split('\n').slice(1).join('\n')].filter(Boolean).join('\n')
+    : content
+  column.append(messageBody(text))
   article.append(avatar(sender), column)
   return article
 }
@@ -507,6 +545,7 @@ function render(stick, start = 0) {
   $('edit').hidden = closed
   $('invite').disabled = closed
   $('composer').hidden = closed
+  if (!start && replyingTo) setReply(replyingTo)
   $('locked').hidden = !closed
   input.placeholder = 'Message #' + room
   renderSwarm()
@@ -542,6 +581,7 @@ async function sync() {
     for (const msg of batch) {
       mission = missionOf(msg) ?? mission
       messages.push(msg)
+      byId.set(msg.id, msg)
     }
     seen.set(room, cursor())
     if (changed || refresh || batch.length) renderRooms()
@@ -574,17 +614,21 @@ $('composer').onsubmit = async event => {
   event.preventDefault()
   if ($('send').disabled) return
   const target = room
-  const body = input.value
+  const text = input.value
+  const parent = replyingTo
+  const body = parent ? withReply(text, parent, markerOf(text)) : text
   sending = true
   resize()
   try {
     await api('/post', { room: target, type: 'message', body })
     if (room !== target) {
-      if (drafts.get(target) === body) drafts.delete(target)
+      const draft = drafts.get(target)
+      if (draft?.text === text && draft.parent === parent) drafts.delete(target)
       return
     }
-    if (input.value === body) {
+    if (input.value === text && replyingTo === parent) {
       input.value = ''
+      setReply()
       drafts.delete(room)
     }
     closeSearch()
@@ -617,6 +661,7 @@ $('search').oninput = () => {
 document.addEventListener('keydown', event => {
   if ($('modal').open) return
   if (event.key === 'Escape') {
+    if (document.activeElement === input && replyingTo) setReply()
     panel()
     closeSearch()
     input.focus()

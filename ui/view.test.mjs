@@ -1,6 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { lanes, messageParts, missionOf, roster } from './view.js'
+import { lanes, messageParts, missionOf, replyOf, roster, withReply } from './view.js'
+import { markerOf } from './decisions.mjs'
+
+test('a reply names an earlier message and its exact sender in this room', () => {
+  const agent = { id: 3, sender: 'Scout One', body: 'Ready' }
+  const human = { id: 5, sender: 'human', body: 'Ship it?' }
+  const index = new Map([[3, agent], [5, human]])
+  const parse = (body, id = 6) => replyOf({ body, id }, index, markerOf(body))
+  assert.deepEqual(parse('@Scout One #3 yes'), { parent: agent, body: 'yes' })
+  assert.deepEqual(parse('#5\nOK'), { parent: human, body: 'OK' })
+  for (const body of ['@Scout #3 no', '#3 no', '@Scout One #5 no', '#2 no', '#5oops', '#5.1',
+    'see #5', 'AGREE #5', '`#5 example`', 'Example\n#5 example']) assert.equal(parse(body), undefined)
+  assert.equal(parse('#5 no', 5), undefined)
+  assert.equal(parse('#5 no', 4), undefined)
+  for (const header of ['', 'STATUS: REVIEWING | Notes\n', 'APPROVE #2\n', 'STATUS: WORKING\nAGREE #1\n']) {
+    const draft = header + '  `echo ok`\n\n  done'
+    const body = withReply(draft, agent, markerOf(draft))
+    assert.equal(body, header + '@Scout One #3   `echo ok`\n\n  done')
+    assert.deepEqual(markerOf(body), markerOf(draft))
+    assert.deepEqual(parse(body), { parent: agent, body: draft })
+  }
+  assert.equal(withReply('yes', human), '#5 yes')
+  assert.equal(withReply('APPROVE #2', agent, markerOf('APPROVE #2')), 'APPROVE #2\n@Scout One #3')
+})
 
 test('inline and fenced code preserve source text and keep prose separate', () => {
   const code = '  echo "`date` @name #12"\r\n\r\n\tcat <file>  '

@@ -99,6 +99,31 @@ export function statusOf(body) {
   if (match) return { label: match[1], detail: match[2] || match[3] || '' }
 }
 
+// Keep the protocol headers ahead of any reply. An approval, for example,
+// must still be the first line for the digest to recognize it.
+function splitHeaders(body, marker) {
+  const count = Number(Boolean(statusOf(body))) + Number(Boolean(marker))
+  if (!count) return ['', body]
+  const header = body.split('\n', count).join('\n')
+  return [header + '\n', body.slice(header.length + 1)]
+}
+
+export function withReply(body, parent, marker) {
+  const [headers, text] = splitHeaders(body, marker)
+  const name = parent.sender === 'human' ? '' : '@' + parent.sender + ' '
+  return headers + name + '#' + parent.id + (text ? ' ' + text : '')
+}
+
+export function replyOf({ id, body }, byId, marker) {
+  const [headers, text] = splitHeaders(body, marker)
+  const ref = /^(?:@([^\r\n]+?) )?#([1-9]\d*)(?:\r?\n|[ \t]|$)/.exec(text)
+  if (!ref) return
+  const parent = byId.get(Number(ref[2]))
+  if (!parent || parent.id >= id || parent.sender === '@parley' ||
+    parent.sender !== (ref[1] ?? 'human')) return
+  return { parent, body: headers + text.slice(ref[0].length) }
+}
+
 export function roster(messages) {
   const agents = new Map()
   for (const message of messages) {
