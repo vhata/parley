@@ -83,23 +83,32 @@ export function openRooms(path) {
     FROM msgs WHERE room = ?`)
   const append = db.prepare(`INSERT INTO msgs (room, sender, body)
     SELECT ?, ?, ? WHERE ${roomEvent('?')} NOT IN ${locked}`)
+  const invitation = db.prepare(`SELECT id FROM msgs WHERE room = ? AND sender = '@parley'
+    AND body = 'GUEST INVITED ' || ? ORDER BY id DESC LIMIT 1`)
+  const currentInvite = ({ room, handle, id }) =>
+    Number.isSafeInteger(id) && invitation.get(room, handle)?.id === id
 
   return {
+    currentInvite,
     // Reserve the handle before releasing the write lock. A revoked link
     // still owns its original history, including any replies addressed to it.
-    invite(room) {
+    invite(room, handle) {
       validateRoom(room)
       db.exec('BEGIN IMMEDIATE')
       try {
         if (!latest.get(room).id) throw new InputError('Invite someone to an existing room.', 409)
-        const taken = takenHandles(history.iterate(room))
-        let n = 1
-        while (taken.has('guest' + n)) n++
-        const handle = 'Guest' + n
-        if (!append.run(room, '@parley', 'GUEST INVITED ' + handle, room).changes)
-          throw new InputError('This room is closed.', 409)
+        if (handle === undefined) {
+          const taken = takenHandles(history.iterate(room))
+          let n = 1
+          while (taken.has('guest' + n)) n++
+          handle = 'Guest' + n
+        } else if (typeof handle !== 'string' || !/^Guest[1-9]\d*$/.test(handle) || !invitation.get(room, handle)) {
+          throw new InputError('Choose a previously invited guest from this room.', 409)
+        }
+        const result = append.run(room, '@parley', 'GUEST INVITED ' + handle, room)
+        if (!result.changes) throw new InputError('This room is closed.', 409)
         db.exec('COMMIT')
-        return handle
+        return { room, handle, id: result.lastInsertRowid }
       } catch (error) {
         db.exec('ROLLBACK')
         throw error
@@ -150,7 +159,7 @@ export function openRooms(path) {
       room = validateRoom(room ?? defaultRoom(rooms))
       return { rooms, room, messages: messages.all(room, after) }
     },
-    post({ room, type, body, base }, sender = 'human') {
+    post({ room, type, body, base }, guest) {
       validateRoom(room)
       if (typeof body !== 'string' || !body.trim() || body.includes('\0'))
         throw new InputError('Enter a message or mission.')
@@ -163,9 +172,11 @@ export function openRooms(path) {
       db.exec('BEGIN IMMEDIATE')
       try {
         const edit = type === 'mission'
+        if (guest && (edit || guest.room !== room || !currentInvite(guest)))
+          throw new InputError('Open a current personal link for this room.', 403)
         if (edit && version.get(room).id !== base)
           throw new InputError('The mission changed. Review the new version before saving.', 409)
-        const result = append.run(room, edit ? '@parley' : sender,
+        const result = append.run(room, edit ? '@parley' : guest?.handle ?? 'human',
           edit ? 'MISSION by human\n' + body : body, room)
         if (!result.changes) throw new InputError('This room is closed.', 409)
         db.exec('COMMIT')

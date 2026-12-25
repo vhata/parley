@@ -16,6 +16,14 @@ test('the UI accepts the browser origin with or without a default HTTP port', ()
   assert.equal(loopbackOrigin(8123), 'http://127.0.0.1:8123')
 })
 
+async function readLink(child) {
+  const [line] = await Promise.race([
+    once(child.stdout, 'data'),
+    once(child, 'exit').then(() => { throw new Error('UI exited before printing its link') })
+  ])
+  return new URL(line.toString().split(/\s+/)[1])
+}
+
 async function startUI(t, ...options) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'parley-http-')))
   let child
@@ -30,11 +38,7 @@ async function startUI(t, ...options) {
   const room = "one's room"
   child = spawn(process.execPath, ['ui/server.mjs', room, '--dir', home, ...options],
     { cwd, env: fakeProviders(env), stdio: ['ignore', 'pipe', 'inherit'] })
-  const [line] = await Promise.race([
-    once(child.stdout, 'data'),
-    once(child, 'exit').then(() => { throw new Error('UI exited before printing its link') })
-  ])
-  const link = new URL(line.toString().split(/\s+/)[1])
+  const link = await readLink(child)
   const headers = { authorization: 'Bearer ' + link.hash.slice(1) }
   const get = path => fetch(link.origin + path, { headers }).then(r => r.json())
   const post = (data, extra) => fetch(link.origin + '/post',
@@ -113,6 +117,42 @@ test('personal links preserve identity, isolate rooms and allow only chat and se
   assert.equal((await request(guest, '/post', message)).status, 403)
   assert.equal((await get('/state')).messages.at(-1).body, 'GUEST REMOVED ' + handle)
   assert.deepEqual((await get('/state')).guests, [])
+})
+
+test('only historical guest handles can be reissued, replacing earlier links across servers', async t => {
+  const { cli, room, link, get, env, cwd } = await startUI(t)
+  cli('post', room, 'Pip', 'Ready')
+  const first = await (await request(link, '/invite', { room })).json()
+  const guest = new URL(first.link)
+  const identity = { room, handle: first.handle }
+  for (const handle of ['human', '@parley', 'Pip', 'Guest9', 'guest1', null, [first.handle], first.handle])
+    assert.equal((await request(link, '/invite', { room, handle })).status, 409)
+  assert.equal((await request(guest, '/post', { room, type: 'message', body: 'Hello' })).status, 200)
+  assert.equal((await request(guest, '/rename', { room, name: 'Ren' })).status, 200)
+
+  const second = spawn(process.execPath, ['ui/server.mjs', room], { cwd, env, stdio: ['ignore', 'pipe', 'inherit'] })
+  t.after(async () => { if (second.kill()) await once(second, 'exit') })
+  const host = await readLink(second)
+  const next = await (await request(host, '/invite', identity)).json()
+  assert.equal(next.handle, first.handle)
+  const fresh = new URL(next.link)
+  assert.notEqual(guest.hash, fresh.hash)
+  assert.equal((await request(guest, '/state')).status, 403)
+  assert.equal((await request(guest, '/rename', { room, name: 'Late' })).status, 403)
+  assert.deepEqual((await get('/state')).guests, [])
+  assert.equal((await request(link, '/revoke', identity)).status, 404)
+  const state = await (await request(fresh, '/state')).json()
+  assert.equal(state.viewer.handle, first.handle)
+  assert.deepEqual(state.messages.slice(-3).map(m => m.body), ['Hello', 'RENAME Ren Guest1', 'GUEST INVITED Guest1'])
+  assert.equal((await request(host, '/revoke', identity)).status, 200)
+  cli('close', room)
+  assert.equal((await request(link, '/invite', identity)).status, 409)
+  cli('reopen', room)
+  const restored = await (await request(link, '/invite', identity)).json()
+  assert.equal(restored.handle, first.handle)
+  assert.equal((await request(new URL(restored.link), '/state')).status, 200)
+  assert.equal((await request(guest, '/state')).status, 403)
+  assert.equal((await request(fresh, '/state')).status, 403)
 })
 
 test('guest port never accepts host credentials and a closed room can revoke read access', async t => {

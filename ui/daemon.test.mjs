@@ -122,6 +122,21 @@ test('daemon detaches, reports a live private link and stops only its own UI', {
   assert.equal((await readGuest()).status, 200)
   ok('stop')
   await assert.rejects(readGuest())
+  // The host can restore the identity after a restart, never the old secret.
+  const again = new URL(ok('start').split(/\s+/)[1])
+  const restore = await fetch(again.origin + '/invite', {
+    method: 'POST', headers: { authorization: 'Bearer ' + again.hash.slice(1), origin: again.origin },
+    body: JSON.stringify({ room, handle: 'Guest1' })
+  })
+  const restored = await restore.json()
+  assert.equal(restored.handle, 'Guest1')
+  const fresh = new URL(restored.link)
+  assert.notEqual(fresh.hash, guest.hash)
+  for (const [token, status] of [[guest.hash, 403], [fresh.hash, 200]]) {
+    const response = await fetch(again.origin + '/state', { headers: { authorization: 'Bearer ' + token.slice(1) } })
+    assert.equal(response.status, status)
+  }
+  ok('stop')
   // A stale record can never be used to signal an arbitrary PID.
   writeFileSync(path, String(process.pid))
   assert.match(fails('start'), /Unexpected file/)
