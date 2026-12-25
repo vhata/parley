@@ -77,7 +77,8 @@ three names in other capitals, at another indentation, with another list
 marker or none, or with different spacing inside the name or round the
 colon, so that a blocker written that way cannot pass as evidence. It
 does not parse Markdown beyond that. Other lines indented under an entry
-are free-form evidence, and nothing else may appear in a section. `./todo-check.sh` enforces this and runs in the gate.
+are free-form evidence, and nothing else may appear in a section.
+`./todo-check.sh` enforces this and runs in the gate.
 
 - Before you stop to ask a question, ask whether it belongs here instead.
   If something outside your control is in the way, write the entry with
