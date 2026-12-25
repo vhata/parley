@@ -186,3 +186,27 @@ test('room text cannot become markup in the export', () => {
   assert.match(text, /&amp;lt;/)
   assert.equal(describe(data.milestones.at(-1)), 'B proposed a result, #5: [link](javascript:alert(1)) | table | ~~x~~ __y__')
 })
+
+test('every kind of milestone is described raw and escaped once in the export', () => {
+  const odd = 'Review #1 & #2 <b>'
+  const data = digest(log(
+    ['@parley', 'MISSION by human\n' + odd], ['@parley', odd], ['A', 'STATUS: NEEDS HUMAN | ' + odd], hello('B'), hello('C'),
+    ['A', 'DECISION | ' + odd], ['B', 'AGREE #6'],
+    ['A', 'DECISION | ' + odd], ['B', 'OBJECT #8'], ['C', 'OBJECT #8'],
+    ['A', 'HUMAN DECISION | ' + odd], ['B', 'AGREE #11'], ['human', 'APPROVE #11'],
+    ['A', 'HUMAN DECISION | ' + odd], ['human', 'DECLINE #14'],
+    ['A', 'PROPOSAL | ' + odd], ['A', 'SATISFIED #16'], ['B', 'SATISFIED #16'], ['C', 'SATISFIED #16'],
+    ['A', 'DECISION | ' + odd], ['@parley', 'MISSION by human\nNext'], ['@parley', 'ROOM CLOSED']))
+  const kinds = new Set(data.milestones.map(m => m.kind))
+  for (const kind of ['mission', 'joined', 'event', 'needs human', 'decision', 'carried', 'rejected',
+    'awaiting human', 'approved', 'declined', 'proposal', 'agreed', 'lapsed', 'closed'])
+    assert.ok(kinds.has(kind), kind)
+  const text = markdown('r', data)
+  for (const milestone of data.milestones) {
+    const said = describe(milestone)
+    assert.doesNotMatch(said, /\\|&amp;/, milestone.kind)
+    if (said.includes('Review')) assert.ok(said.includes(odd), milestone.kind + ': ' + said)
+  }
+  assert.doesNotMatch(text, /amp;amp|\\\\/)
+  assert.equal(text.split('Review \\#1 &amp; \\#2 \\<b\\>').length - 1, text.split('Review').length - 1)
+})

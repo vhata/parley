@@ -161,7 +161,7 @@ function proposalLine(p) {
 }
 
 const wording = {
-  mission: m => `Mission set by ${m.who}: ${plain(m.text)}`,
+  mission: m => `Mission set by ${m.who}: ${m.text}`,
   joined: m => `${m.who} joined`,
   event: m => m.text,
   closed: m => m.text,
