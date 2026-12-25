@@ -6,7 +6,8 @@ import { missionOf, statusOf } from './view.js'
 // status line, so a quoted example lower in a message is never a vote.
 export function markerOf(body) {
   const lines = body.split('\n', 2).map(line => line.trim())
-  const line = /^STATUS: /.test(lines[0]) ? lines[1] ?? '' : lines[0]
+  // Only a status the interface accepts moves the marker down a line.
+  const line = statusOf(body) ? lines[1] ?? '' : lines[0]
   let match = /^(HUMAN DECISION|DECISION|PROPOSAL)(?: \| (.*))?$/.exec(line)
   if (match) return { kind: match[1], title: (match[2] ?? '').trim() }
   // "#12oops" and "#12.5" name no message, while "#12," and "#12." name 12.
@@ -155,8 +156,9 @@ function decisionLine(d) {
 }
 
 function proposalLine(p) {
-  const state = p.superseded ? 'superseded' : p.agreed ? 'agreed by everyone'
-    : p.concerns.length ? `concerns from ${names(p.concerns)}` : `waiting on ${names(p.owed)}`
+  const open = [p.concerns.length && `concerns from ${names(p.concerns)}`,
+    p.owed.length && `waiting on ${names(p.owed)}`].filter(Boolean).join(', ')
+  const state = p.superseded ? 'superseded' : p.agreed ? 'agreed by everyone' : open
   return `- #${p.id} **${oneLine(p.title) || 'Untitled'}** (by ${plain(p.by)}): ${state}. Satisfied: ${names(p.satisfied)}.`
 }
 

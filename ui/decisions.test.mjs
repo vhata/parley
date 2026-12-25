@@ -216,3 +216,18 @@ test('closing, archiving and reopening a room are each a milestone', () => {
   assert.deepEqual(data.milestones.map(m => [m.kind, describe(m)]),
     [['joined', 'A joined'], ['closed', 'ROOM CLOSED'], ['closed', 'ROOM ARCHIVED'], ['event', 'ROOM REOPENED']])
 })
+
+test('a proposal with concerns still names whoever has not answered', () => {
+  const data = digest(log(hello('A'), hello('B'), hello('C'), ['A', 'PROPOSAL | Ship it'], ['B', 'CONCERNS #4']))
+  assert.deepEqual([data.proposals[0].concerns, data.proposals[0].owed], [['B'], ['A', 'C']])
+  assert.match(markdown('r', data), /- #4 \*\*Ship it\*\* \(by A\): concerns from B, waiting on A, C\. Satisfied: nobody\./)
+})
+
+test('only a real status line lets a marker sit on the second line', () => {
+  for (const first of ['STATUS: WORKING | Plan', 'STATUS: REVIEWING | Checks', 'STATUS: NEEDS HUMAN | Help', 'STATUS: RESOLVED #3', 'STATUS: WORKING'])
+    assert.equal(markerOf(first + '\nAGREE #1')?.ref, 1, first)
+  for (const first of ['STATUS: example', 'STATUS: working | lower case', 'STATUS: DONE | Finished', 'STATUS:', 'STATUS: RESOLVED 3', 'Status: WORKING | Plan'])
+    assert.equal(markerOf(first + '\nAGREE #1'), undefined, first)
+  const data = digest(log(hello('A'), hello('B'), ['A', 'DECISION | Pivot'], ['B', 'STATUS: example\nAGREE #3']))
+  assert.equal(data.decisions[0].state, 'open')
+})
