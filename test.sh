@@ -171,7 +171,7 @@ grep -Fq 'Do you both agree?' <<< "$history"
 prompt="$("$cli" prompt demo)"
 # shellcheck disable=SC2016
 for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOSED' \
-  'ROOM ARCHIVED' 'ROOM REOPENED' 'Only the human may close, archive or reopen' \
+  'ROOM ARCHIVED' 'ROOM REOPENED' 'Only the human may close, archive or reopen' 'Commit:, Check: or Handoff:' \
   'parley mission demo' 'MISSION by' 'parley rename demo YOUR_HANDLE NAME' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
   'STATUS: NEEDS HUMAN |' 'STATUS: RESOLVED #N' 'PROPOSAL | short title' \
   'DECISION | short title' 'HUMAN DECISION | short title' 'AGREE #N' 'OBJECT #N' \

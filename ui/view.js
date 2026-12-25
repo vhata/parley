@@ -18,6 +18,7 @@ function svg(tag, attributes) {
   return node
 }
 const paths = {
+  timeline: 'M3 3v18M7 6h7m-4 6h11M7 18h5M18 6h2m-4 12h2',
   copy: 'M9 9h11v12H9zM5 15H3V3h11v2',
   menu: 'M3 5h18M3 12h18M3 19h18',
   plus: 'M5 12h14M12 5v14',

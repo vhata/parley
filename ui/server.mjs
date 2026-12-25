@@ -41,6 +41,8 @@ const assets = new Map([
   ['/logo.png', ['../assets/logo.png', 'image/png']],
   ['/style.css', ['style.css', 'text/css']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/activity.js', ['activity.js', 'text/javascript']],
+  ['/timeline.mjs', ['timeline.mjs', 'text/javascript']],
   ['/decisions.mjs', ['decisions.mjs', 'text/javascript']],
   ['/view.js', ['view.js', 'text/javascript']]
 ])

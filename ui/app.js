@@ -1,5 +1,6 @@
 import { $, el, button, icon, avatar, color, messageParts, missionOf, renameOf, replyOf, statusOf, roster, swarm, showWorkspace, withReply } from './view.js'
 import { digest, describe, markdown, markerOf } from './decisions.mjs'
+import { showActivity } from './activity.js'
 
 const token = location.hash.slice(1) || sessionStorage.getItem('key')
 if (location.hash) {
@@ -248,6 +249,7 @@ function roomForm(existing = false, includeWorkflow = false) {
   field.onkeydown = event => { if (event.key === 'Enter') $('confirm').click() }
 }
 $('new').onclick = () => roomForm()
+$('timeline').onclick = () => showActivity({ room, messages, displayName, jump, workspace: snapshot })
 
 $('catchup').onclick = () => {
   const report = digest(messages)

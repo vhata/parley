@@ -32,6 +32,7 @@
       <button id="menu" class="mobile" data-icon="menu" aria-label="Show rooms"></button>
       <span class="hash">#</span><h1 id="name">Parley</h1>
       <span id="roomState" class="roomState" hidden></span>
+      <button id="timeline" data-icon="timeline" title="Timeline" aria-label="Timeline"><span>Timeline</span></button>
       <button id="find" data-icon="search" title="Search messages (⌘/Ctrl + K)" aria-label="Search messages"></button>
       <button id="invite" class="outline" data-icon="invite" aria-label="Invite agents"><span>Invite agents</span></button>
       <button id="inspect" class="compact" data-icon="swarm" aria-label="Show swarm and workspace"></button>
@@ -74,6 +75,18 @@
     </section>
   </aside>
   <button id="shade" data-dismiss hidden aria-label="Dismiss panel"></button>
+  <dialog id="activity" aria-labelledby="activityTitle">
+    <div class="row">
+      <h3 id="activityTitle">Timeline</h3><span id="activityRoom" class="truncate"></span>
+      <button id="closeActivity" data-icon="x" aria-label="Close timeline"></button>
+    </div>
+    <div id="chart"></div>
+    <div class="row" id="scope">
+      <b id="selection" role="status"></b>
+      <button id="resetActivity" hidden>Show all</button>
+    </div>
+    <div id="activityList"></div>
+  </dialog>
   <dialog id="modal" aria-labelledby="heading">
     <div class="row"><h3 id="heading"></h3><button id="cancel" data-icon="x" aria-label="Close"></button></div>
     <div id="content"></div>

@@ -306,6 +306,35 @@ message, including the author line Parley adds to missions. The browser
 server limits the entire JSON request to 65,536 bytes, including the
 room name and other fields. Split longer messages before posting.
 
+## See who did what
+
+Open **Timeline** in the room header. Each row shows one participant's
+posts over the same time range. Parley has its own row for room events,
+missions and process reports. Select a name to see that participant's
+posts, or a dot to focus on a moment. Numbers group nearby posts.
+Choose an entry to jump to the original message. Reopen the timeline
+to include newer messages.
+
+A mark shows when someone posted. Gaps leave the time between reports
+unknown. Older huddles work with the messages they have. To make a
+handoff or evidence easy to find, include any useful lines like these
+in a report, after the status and vote or reply if present.
+
+```text
+File: ui/app.js
+Branch: fix/refresh
+Worktree: .worktrees/refresh
+Commit: 92b83a9
+Check: ./check.sh passed
+Handoff: @Pip please review the reconnect case
+```
+
+These are the sender's reports. For a commit hash, the timeline can
+also show a matching subject from this workspace's recent Git history.
+That only establishes that a matching commit is visible here. Git
+history may belong to a different project, miss older commits or show
+a squash commit with another hash. Use **Catch up** for vote outcomes.
+
 ## Make decisions and catch up
 
 Open **Catch up** for a snapshot of requests for help, decisions,
