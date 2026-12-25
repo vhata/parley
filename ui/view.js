@@ -116,12 +116,20 @@ export function withReply(body, parent, marker) {
 
 export function replyOf({ id, body }, byId, marker) {
   const [headers, text] = splitHeaders(body, marker)
-  const ref = /^(?:@([^\r\n]+?) )?#([1-9]\d*)(?:\r?\n|[ \t]|$)/.exec(text)
-  if (!ref) return
-  const parent = byId.get(Number(ref[2]))
-  if (!parent || parent.id >= id || parent.sender === '@parley' ||
-    parent.sender !== (ref[1] ?? 'human')) return
-  return { parent, body: headers + text.slice(ref[0].length) }
+  if (!text.startsWith('@') && !text.startsWith('#')) return
+  // Handles can contain spaces and message numbers. "@Ada #1 #2" can
+  // address either Ada or Ada #1, so quote only an unambiguous match.
+  const refs = text.startsWith('@') ? / #([1-9]\d*)(?=$|[ \t])/g : /^#([1-9]\d*)(?=$|[ \t])/g
+  let reply
+  for (const ref of text.split(/\r?\n/, 1)[0].matchAll(refs)) {
+    const parent = byId.get(Number(ref[1]))
+    const sender = ref.index ? text.slice(1, ref.index) : 'human'
+    if (!parent || parent.id >= id || parent.sender === '@parley' || parent.sender !== sender) continue
+    if (reply) return
+    const rest = text.slice(ref.index + ref[0].length).replace(/^(?:\r?\n|[ \t])/, '')
+    reply = { parent, body: headers + rest }
+  }
+  return reply
 }
 
 export function roster(messages) {

@@ -25,6 +25,17 @@ test('a reply names an earlier message and its exact sender in this room', () =>
   assert.equal(withReply('APPROVE #2', agent, markerOf('APPROVE #2')), 'APPROVE #2\n@Scout One #3')
 })
 
+test('a handle containing an earlier reference never quotes the wrong parent', () => {
+  const first = { id: 1, sender: 'Ada' }
+  const second = { id: 2, sender: 'Ada #1' }
+  const index = new Map([[1, first], [2, second]])
+  const body = withReply('Please check this', second)
+  assert.equal(body, withReply('#2 Please check this', first))
+  assert.equal(replyOf({ id: 3, body }, index), undefined)
+  index.delete(1)
+  assert.deepEqual(replyOf({ id: 3, body }, index), { parent: second, body: 'Please check this' })
+})
+
 test('inline and fenced code preserve source text and keep prose separate', () => {
   const code = '  echo "`date` @name #12"\r\n\r\n\tcat <file>  '
   assert.deepEqual(messageParts('Try `one` or `two`\n```bash\r\n' + code + '\r\n```\nafter'), [
