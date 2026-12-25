@@ -138,14 +138,15 @@ export function avatarOf({ sender, body }) {
   return { handle, key, text: key === '-' ? subject + ' reset the icon' : subject + ' chose the ' + key + ' icon' }
 }
 
-// The host's interface records each personal link it issues and revokes.
+// The interface records each personal link it issues and revokes. Whoever
+// holds a current link has the host's controls in that room.
 // The handle follows the display-name rule, so it holds no spaces.
 export function guestOf({ sender, body }) {
   const match = sender === '@parley' && /^GUEST (INVITED|REMOVED) ([A-Za-z][A-Za-z0-9_-]{0,23})$/.exec(body)
   if (!match || /^(human|parley)$/i.test(match[2])) return
   const [, event, handle] = match
   const removed = event === 'REMOVED'
-  return { handle, removed, text: removed ? 'Guest access ended for ' + handle : handle + ' was invited as a guest' }
+  return { handle, removed, text: removed ? 'Host access ended for ' + handle : handle + ' was invited as a host' }
 }
 
 // Every handle that belongs to a person, with its role. Anyone else who
@@ -158,6 +159,19 @@ export function people(messages) {
     if (guest && !guest.removed) roles.set(guest.handle, 'guest')
   }
   return roles
+}
+
+// Who may act as a host right now: the original host, and each person whose
+// latest invitation has not been followed by a removal.
+export function access(messages) {
+  const current = new Set(['human'])
+  for (const message of messages) {
+    const guest = guestOf(message)
+    if (!guest) continue
+    if (guest.removed) current.delete(guest.handle)
+    else current.add(guest.handle)
+  }
+  return current
 }
 
 export function statusOf(body) {

@@ -288,40 +288,6 @@ test('a room of many handles, decisions and proposals is replayed quickly', { ti
   assert.ok(Date.now() - started < 10000)
 })
 
-test('guests never vote, approve, owe a verdict or count toward a majority', () => {
-  const base = [hello('Pip'), hello('Wren'), ['@parley', 'GUEST INVITED Guest1'], ['@parley', 'RENAME Sam Guest1'],
-    ['Pip', 'HUMAN DECISION | Buy credits'], ['Pip', 'DECISION | Pivot'], ['Pip', 'PROPOSAL | Ship']]
-  // Everything a guest might post, and the same log with those posts removed.
-  const guest = [['Guest1', 'Hello'], ['Guest1', 'AGREE #5'], ['Guest1', 'STATUS: NEEDS HUMAN | Help\nOBJECT #6'],
-    ['Guest1', 'APPROVE #5'], ['Guest1', 'DECLINE #6'], ['Guest1', 'SATISFIED #7'], ['Guest1', 'CONCERNS #7'],
-    ['Guest1', 'DECISION | Mine'], ['Guest1', 'HUMAN DECISION | Mine'], ['Guest1', 'PROPOSAL | Mine']]
-  const result = digest(log(...base, ...guest))
-  const without = digest(log(...base))
-  assert.deepEqual(result.agents, ['Pip', 'Wren'])
-  assert.deepEqual(result.people, ['human', 'Guest1'])
-  assert.deepEqual(result.waiting, [])
-  assert.deepEqual(result.decisions, without.decisions)
-  assert.deepEqual(result.proposals, without.proposals)
-  assert.equal(result.decisions.length, 2)
-  assert.deepEqual(result.decisions.map(d => [d.state, d.owed, d.needed]), [['open', ['Wren'], 2], ['open', ['Wren'], 2]])
-  assert.equal(result.proposals[0].superseded, false)
-  assert.deepEqual(result.proposals[0].owed, ['Pip', 'Wren'])
-  assert.deepEqual(result.milestones.filter(m => m.who === 'Guest1' || /Guest1/.test(m.text)).map(describe),
-    ['Guest1 was invited as a guest', 'Guest1 set the display name to Sam', 'Guest1 joined as a guest'])
-
-  // The agents and the host still settle things around a guest.
-  const settled = digest(log(...base, ...guest, ['Wren', 'AGREE #5'], ['Wren', 'AGREE #6'], ['human', 'APPROVE #5'],
-    ['Pip', 'SATISFIED #7'], ['Wren', 'SATISFIED #7'], ['@parley', 'GUEST REMOVED Guest1'], ['Guest1', 'APPROVE #6']))
-  assert.deepEqual(settled.decisions.map(d => d.state), ['approved', 'carried'])
-  assert.equal(settled.proposals[0].agreed, true)
-  assert.deepEqual(settled.agents, ['Pip', 'Wren'])
-  assert.deepEqual(settled.people, ['human', 'Guest1'])
-  const text = markdown('test', settled)
-  assert.match(text, /Agents: Pip, Wren\. People: human, Guest1\./)
-  assert.match(text, /Guest access ended for Guest1/)
-  assert.doesNotMatch(text, /Guest1 (opened|proposed)/)
-})
-
 test('a log with no guest events reads as it did before guests existed', () => {
   const result = digest(log(hello('Pip'), hello('Guest1'), ['Pip', 'DECISION | Pivot'], ['Guest1', 'AGREE #3'],
     ['Pip', 'GUEST INVITED Guest1']))
@@ -347,47 +313,80 @@ test('reissuing a link repeats the invitation without adding a second person', (
   const result = digest(rows)
   assert.deepEqual(result.people, ['human', 'Guest1'])
   assert.deepEqual(result.agents, ['Pip'])
-  assert.deepEqual(result.milestones.map(describe), ['Pip joined', 'Guest1 was invited as a guest',
-    'Guest1 joined as a guest', 'Guest1 was invited as a guest', 'Guest access ended for Guest1',
-    'Guest1 was invited as a guest'])
+  assert.deepEqual(result.milestones.map(describe), ['Pip joined', 'Guest1 was invited as a host',
+    'Guest1 joined as a host', 'Guest1 was invited as a host', 'Host access ended for Guest1',
+    'Guest1 was invited as a host'])
   assert.deepEqual([...people(rows)], [['human', 'host'], ['Guest1', 'guest']])
-})
-
-test('an export from a room with guests names the host, since a guest may be reading it', () => {
-  const rows = [hello('Pip'), ['Pip', 'HUMAN DECISION | Spend?'], ['Pip', 'STATUS: NEEDS HUMAN | Which key?'],
-    ['Pip', 'DECISION | Pivot'], ['human', 'DECLINE #4']]
-  const alone = markdown('test', digest(log(...rows)))
-  assert.match(alone, /^## Needs you$/m)
-  assert.match(alone, /Decision #2 has no second agent to vote on it\. You can settle it with APPROVE #2 or DECLINE #2/)
-  assert.match(alone, /Pip needs the human: Which key\?/)
-  assert.match(alone, /Human declined decision \\#4/)
-
-  const shared = markdown('test', digest(log(['@parley', 'GUEST INVITED Guest1'], ...rows.map(([s, b]) =>
-    [s, b.replace('#4', '#5')]), hello('Wren'), ['Wren', 'AGREE #3'])))
-  assert.match(shared, /^## Needs the host$/m)
-  assert.match(shared, /- Decision #3 awaits the host's APPROVE or DECLINE: Spend\?/)
-  assert.match(shared, /Pip needs the host: Which key\?/)
-  assert.match(shared, /\(host decides, opened by Pip\): awaiting host at #8\./)
-  assert.match(alone, /\(human decides, opened by Pip\): open,/)
-  assert.match(shared, /Host declined decision \\#5/)
-  assert.match(shared, /Decision \\#3 has the agents' support and awaits the host/)
-  // The handle `human` in the list of people is the only trace of the word.
-  assert.doesNotMatch(shared.replace('People: human,', ''), /\byou\b|\byour\b|human/i)
-
-  const stalled = markdown('test', digest(log(['@parley', 'GUEST INVITED Guest1'], hello('Pip'), ['Pip', 'DECISION | Pivot'])))
-  assert.match(stalled, /Decision #3 has no second agent to vote on it\. The host can settle it with APPROVE #3 or DECLINE #3/)
-  assert.doesNotMatch(stalled, /\byou\b/i)
-
-  const milestone = { kind: 'approved', ref: 3, text: 'Spend?', who: 'human' }
-  assert.equal(describe(milestone), 'Human approved decision #3: Spend?')
-  assert.equal(describe(milestone, true), 'Host approved decision #3: Spend?')
 })
 
 test('describe used as a map callback is not told the room is shared by the index', () => {
   const milestones = [{ kind: 'joined', who: 'Pip' }, { kind: 'approved', ref: 7, text: 'Ok' },
     { kind: 'needs human', who: 'Pip', text: 'Key' }]
   assert.deepEqual(milestones.map(describe), ['Pip joined', 'Human approved decision #7: Ok', 'Pip needs the human: Key'])
-  assert.deepEqual(milestones.map(m => describe(m, true)), ['Pip joined', 'Host approved decision #7: Ok', 'Pip needs the host: Key'])
+  assert.deepEqual(milestones.map(m => describe({ who: 'Guest1', ...m }, true)),
+    ['Pip joined', 'Guest1 approved decision #7: Ok', 'Pip needs a host: Key'])
   for (const value of [1, 'yes', {}, [], 0, null, undefined, false])
     assert.equal(describe(milestones[1], value), 'Human approved decision #7: Ok')
+})
+
+test('any person with current access approves or declines, and none of them votes', () => {
+  const base = [hello('Pip'), hello('Wren'), ['@parley', 'GUEST INVITED Guest1'], ['@parley', 'GUEST INVITED Guest2'],
+    ['Pip', 'HUMAN DECISION | Buy credits'], ['Pip', 'HUMAN DECISION | Hire'], ['Pip', 'DECISION | Pivot'],
+    ['Pip', 'DECISION | Rename'], ['Pip', 'PROPOSAL | Ship']]
+  const result = digest(log(...base, ['Guest1', 'AGREE #7'], ['Guest1', 'SATISFIED #9'], ['Guest1', 'PROPOSAL | Mine'],
+    ['Guest1', 'DECISION | Mine'], ['Guest1', 'STATUS: NEEDS HUMAN | Help'], ['Guest1', 'APPROVE #5'],
+    ['@parley', 'GUEST REMOVED Guest1'], ['Guest1', 'DECLINE #6'], ['Guest1', 'APPROVE #7'],
+    ['Guest2', 'STATUS: REVIEWING | Looks fine\nDECLINE #7'], ['Guest3', 'APPROVE #8'], ['human', 'APPROVE #6'],
+    ['@parley', 'GUEST INVITED Guest1'], ['Guest1', 'DECLINE #8']))
+  assert.deepEqual(result.agents, ['Pip', 'Wren', 'Guest3'])
+  assert.deepEqual(result.people, ['human', 'Guest1', 'Guest2'])
+  assert.deepEqual(result.access, ['human', 'Guest1', 'Guest2'])
+  assert.deepEqual(result.waiting, [])
+  // Guest1 approved #5 while invited. Removed, their word on #6 and #7 counted for
+  // nothing. Guest2 declined #7, the host approved #6 and Guest1, invited again, declined #8.
+  assert.deepEqual(result.decisions.map(d => [d.id, d.state, d.settled?.id]),
+    [[5, 'approved', 15], [6, 'approved', 21], [7, 'declined', 19], [8, 'declined', 23]])
+  assert.equal(result.proposals.length, 1)
+  assert.deepEqual(result.proposals[0].satisfied, [])
+  const settled = result.milestones.filter(m => ['approved', 'declined'].includes(m.kind))
+  assert.deepEqual(settled.map(m => [m.who, describe(m, true)]), [
+    ['Guest1', 'Guest1 approved decision #5: Buy credits'], ['Guest2', 'Guest2 declined decision #7: Pivot'],
+    ['human', 'human approved decision #6: Hire'], ['Guest1', 'Guest1 declined decision #8: Rename']])
+  assert.equal(describe(settled[2]), 'Human approved decision #6: Hire')
+  const text = markdown('test', result)
+  assert.match(text, /Guest1 approved decision \\#5: Buy credits/)
+  assert.doesNotMatch(text, /Guest3 approved|Guest1 declined decision \\#6/)
+  assert.doesNotMatch(result.milestones.map(m => describe(m, true)).join('\n'), /Guest1 (opened|proposed|needs)/)
+})
+
+test('a shared export asks for a host, whoever that is', () => {
+  const text = markdown('test', digest(log(['@parley', 'GUEST INVITED Guest1'], hello('Pip'), hello('Wren'),
+    ['Pip', 'HUMAN DECISION | Spend?'], ['Wren', 'AGREE #4'], ['Pip', 'DECISION | Pivot'], ['Pip', 'STATUS: NEEDS HUMAN | Key'])))
+  assert.match(text, /^## Needs a host$/m)
+  assert.match(text, /- Decision #4 awaits a host's APPROVE or DECLINE: Spend\?/)
+  assert.match(text, /\(hosts decide, opened by Pip\): awaiting a host at #5\./)
+  assert.match(text, /Pip needs a host: Key/)
+  assert.match(text, /Decision \\#4 has the agents' support and awaits a host/)
+  const stalled = markdown('test', digest(log(['@parley', 'GUEST INVITED Guest1'], hello('Pip'), ['Pip', 'DECISION | Pivot'])))
+  assert.match(stalled, /no second agent to vote on it\. A host can settle it with APPROVE #3 or DECLINE #3/)
+})
+
+test('a room with no invited people keeps the words it always had, and a shared one never says you', () => {
+  const rows = [hello('Pip'), ['Pip', 'HUMAN DECISION | Can you tell the human?'], ['Pip', 'STATUS: NEEDS HUMAN | Which key?'],
+    ['Pip', 'DECISION | Pivot'], ['human', 'DECLINE #4']]
+  const alone = markdown('test', digest(log(...rows)))
+  assert.match(alone, /^## Needs you$/m)
+  assert.match(alone, /Decision #2 has no second agent to vote on it\. You can settle it with APPROVE #2 or DECLINE #2/)
+  assert.match(alone, /\(human decides, opened by Pip\): open,/)
+  assert.match(alone, /Pip needs the human: Which key\?/)
+  assert.match(alone, /Human declined decision \\#4/)
+  assert.doesNotMatch(alone, /People:/)
+
+  const shared = markdown('test', digest(log(['@parley', 'GUEST INVITED Guest1'], ...rows.map(([s, b]) =>
+    [s, b.replace('#4', '#5')]))))
+  assert.match(shared, /human declined decision \\#5/)
+  // What people wrote is kept. Parley's own words address nobody.
+  assert.match(shared, /Can you tell the human\?/)
+  assert.doesNotMatch(shared.replaceAll('Can you tell the human?', '').replace('People: human,', '')
+    .replace('human declined', ''), /\byou\b|\byour\b|human/i)
 })
