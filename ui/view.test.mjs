@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { lanes, messageParts, missionOf, replyOf, roster, withReply } from './view.js'
+import { guestOf, lanes, messageParts, missionOf, people, renameOf, replyOf, roster, withReply } from './view.js'
 import { markerOf } from './decisions.mjs'
 
 test('a reply names an earlier message and its exact sender in this room', () => {
@@ -82,4 +82,29 @@ test('two merge parents diverge, converge and stop at hidden ancestry', () => {
   ])
   assert.deepEqual(rows.map(r => r.lane), [0, 0, 1, 0])
   assert.deepEqual(rows.map(r => r.edges), [[0, 1], [0], [0], [-1]])
+})
+
+test('people are the host and every invited guest, and a removed guest stays a person', () => {
+  const event = body => ({ sender: '@parley', body })
+  assert.deepEqual(guestOf(event('GUEST INVITED Guest1')), { handle: 'Guest1', removed: false, text: 'Guest1 was invited as a guest' })
+  assert.deepEqual(guestOf(event('GUEST REMOVED Guest1')), { handle: 'Guest1', removed: true, text: 'Guest access ended for Guest1' })
+  for (const body of ['GUEST INVITED', 'GUEST INVITED two words', 'GUEST INVITED 2bad', 'GUEST JOINED Guest1',
+    'GUEST INVITED Guest1\nGuest2', 'guest invited Guest1', 'GUEST INVITED human', 'GUEST INVITED Parley', ' GUEST INVITED Guest1'])
+    assert.equal(guestOf(event(body)), undefined, body)
+  assert.equal(guestOf({ sender: 'Pip', body: 'GUEST INVITED Guest1' }), undefined)
+
+  assert.deepEqual([...people([])], [['human', 'host']])
+  const log = [
+    { sender: 'Pip', body: 'GUEST INVITED Forged' }, event('GUEST INVITED Guest1'),
+    { sender: 'Guest1', body: 'STATUS: NEEDS HUMAN | Not an agent' }, event('RENAME Sam Guest1'),
+    event('GUEST INVITED Guest2'), event('GUEST REMOVED Guest1'), { sender: 'Pip', body: 'Ready' }
+  ]
+  assert.deepEqual([...people(log)], [['human', 'host'], ['Guest1', 'guest'], ['Guest2', 'guest']])
+  assert.deepEqual(roster(log).map(agent => agent.name), ['Pip'])
+})
+
+test('a rename by the host names the host, since a guest may read it', () => {
+  assert.equal(renameOf({ sender: '@parley', body: 'RENAME Jo human' }).text, 'Host set the display name to Jo')
+  assert.equal(renameOf({ sender: '@parley', body: 'RENAME - human' }).text, 'Host reset the display name')
+  assert.equal(renameOf({ sender: '@parley', body: 'RENAME Sam Guest1' }).text, 'Guest1 set the display name to Sam')
 })

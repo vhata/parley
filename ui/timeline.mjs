@@ -1,4 +1,4 @@
-import { missionOf, renameOf, replyOf, statusOf } from './view.js'
+import { guestOf, missionOf, renameOf, replyOf, statusOf } from './view.js'
 import { markerOf } from './decisions.mjs'
 
 const reports = { WORKING: 'work', REVIEWING: 'review', 'NEEDS HUMAN': 'help', RESOLVED: 'resolved' }
@@ -44,9 +44,12 @@ function evidenceOf(body) {
 }
 
 // A marker describes what the sender reported. Only the digest tallies it.
-function actionOf(mark, human, targets) {
+// Among people only the host approves, and a guest's markers are plain text.
+function actionOf(mark, sender, person, targets) {
   if (!mark) return
   const { kind, ref, title } = mark
+  const human = sender === 'human'
+  if (person && !human) return
   if (!human) {
     if (kind === 'PROPOSAL') return { kind: 'proposal', title: title || kind }
     if (kind === 'DECISION' || kind === 'HUMAN DECISION') return { kind: 'decision', title: title || kind }
@@ -78,12 +81,15 @@ function reportOf(body, targets) {
 // One moment per source message in log order. IDs may skip, timestamps may
 // tie and stretches without posts say nothing about who was working.
 export function timeline(messages) {
-  const byId = new Map(), targets = new Map()
+  const byId = new Map(), targets = new Map(), guests = new Set()
   return messages.map(message => {
     const { id, ts, sender, body } = message
     if (sender === '@parley') {
       const mission = missionOf(message)
-      const title = mission ? mission.by + ' · ' + first(mission.text) : renameOf(message)?.text ?? first(body)
+      const guest = guestOf(message)
+      if (guest && !guest.removed) guests.add(guest.handle)
+      const title = mission ? mission.by + ' · ' + first(mission.text)
+        : renameOf(message)?.text ?? guest?.text ?? first(body)
       return { id, ts, sender, kind: mission ? 'mission' : 'event', title: short(title), evidence: [] }
     }
     const marker = markerOf(body)
@@ -91,8 +97,8 @@ export function timeline(messages) {
     const text = reply?.body ?? body
     const evidence = evidenceOf(text)
     const handoff = evidence.find(e => e.label === 'Handoff')
-    const human = sender === 'human'
-    const action = actionOf(marker, human, targets) ?? (human ? undefined : reportOf(body, targets))
+    const person = sender === 'human' || guests.has(sender)
+    const action = actionOf(marker, sender, person, targets) ?? (person ? undefined : reportOf(body, targets))
     const kind = action?.kind ?? (handoff ? 'handoff' : 'message')
     const title = action?.title ?? handoff?.value ?? (first(text) || first(body))
     const entry = { id, ts, sender, kind, title: short(title), evidence }

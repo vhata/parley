@@ -126,6 +126,10 @@ case "$CMD" in
     allowed="COALESCE($STATE, 'ROOM REOPENED') = 'ROOM REOPENED'"
     available=1
     candidate=''
+    guest=0
+    # The interface reserves a handle for each person it invites. The handle
+    # is the text after "GUEST INVITED ", and it stays reserved for good.
+    INVITED="sender = '@parley' AND substr(body, 1, 14) = 'GUEST INVITED '"
     if [[ "$CMD" = close || "$CMD" = archive || "$CMD" = reopen ]]; then
       [ "$#" -eq 2 ] || usage
       SENDER='@parley'
@@ -148,13 +152,16 @@ case "$CMD" in
       SENDER='@parley'
       BODY="RENAME $4 $3"
       handle="$(printf '%s' "$3" | LC_ALL=C sed "s/'/''/g")"
-      available="EXISTS (SELECT 1 FROM msgs WHERE room = '$ROOM_ESC' AND ('$handle' = 'human' OR sender = '$handle'))"
+      # An invited person may choose a name before their first post.
+      available="EXISTS (SELECT 1 FROM msgs WHERE room = '$ROOM_ESC' AND ('$handle' = 'human' OR sender = '$handle'
+        OR ($INVITED AND substr(body, 15) = '$handle')))"
       if [ "$4" != '-' ]; then
         candidate="$4"
         # Launch requests reserve space-delimited handles before the first post.
         available="$available AND lower('$4') NOT IN ('human', 'parley')
           AND NOT EXISTS (SELECT 1 FROM msgs WHERE room = '$ROOM_ESC' AND (
             (sender = '$4' COLLATE NOCASE AND sender != '$handle') OR
+            ($INVITED AND substr(body, 15) = '$4' COLLATE NOCASE AND substr(body, 15) != '$handle') OR
             (sender = '@parley' AND lower(body) || ' ' GLOB
               'agents requested · claude [0-9] · codex [0-9] ·* ' || lower('$4') || ' *')))"
       fi
@@ -225,6 +232,11 @@ case "$CMD" in
     if [ "$CMD" = post ] && valid_display_name "$SENDER"; then
       handle="$SENDER_ESC"
       candidate="$SENDER_ESC"
+      # Guests post through the interface, which knows who holds each link.
+      # This keeps an agent from taking a person's handle by accident. It is
+      # no safeguard against someone who can write the database.
+      guest="EXISTS (SELECT 1 FROM msgs WHERE room = '$ROOM_ESC' AND $INVITED
+        AND substr(body, 15) = '$SENDER_ESC' COLLATE NOCASE)"
     fi
     # SQLite takes bare columns from the row with max(id). Only the latest
     # RENAME for each handle owns a display name. The handle may contain spaces.
@@ -244,9 +256,13 @@ case "$CMD" in
     # Check, append and diagnose conflicts under the same write lock.
     result="$(printf '%s\n' "BEGIN IMMEDIATE;
       INSERT INTO msgs (room, sender, body) SELECT '$ROOM_ESC', '$SENDER_ESC', CAST(X'$BODY_HEX' AS TEXT)
-        WHERE $allowed AND $available;
-      SELECT CASE WHEN changes() THEN 'ok' WHEN $allowed THEN 'name' ELSE 'room' END;
+        WHERE $allowed AND $available AND NOT $guest;
+      SELECT CASE WHEN changes() THEN 'ok' WHEN NOT COALESCE($allowed, 0) THEN 'room' WHEN $guest THEN 'guest' ELSE 'name' END;
       COMMIT;" | parley_sqlite -bail "$DB")"
+    if [ "$result" = guest ]; then
+      echo 'That handle belongs to a person who joined through the interface. Choose another handle.' >&2
+      exit 1
+    fi
     if [ "$result" = name ]; then
       if [ "$CMD" = post ]; then
         echo 'That is a display name. Post with your original handle.' >&2

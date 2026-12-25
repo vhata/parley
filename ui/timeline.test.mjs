@@ -121,3 +121,28 @@ test('a reply can reach past thousands of posts without losing any message', () 
   assert.equal(entries.at(-1).ref, 1)
   assert.ok(entries.at(-1).title.length < 200)
 })
+
+test('a guest is a person: their markers are messages and only the host approves', () => {
+  const entries = timeline([
+    post(1, 'Pip', 'HUMAN DECISION | Launch more agents?'),
+    post(2, 'Pip', 'PROPOSAL | Ship'),
+    post(3, 'Guest1', 'AGREE #1'),
+    post(4, '@parley', 'GUEST INVITED Guest1'),
+    post(5, 'Guest1', 'APPROVE #1'),
+    post(6, 'Guest1', 'STATUS: WORKING | Looks like an agent\nSATISFIED #2'),
+    post(7, 'Guest1', 'PROPOSAL | Mine'),
+    post(8, 'Guest1', '@Pip #2 Thanks\nCommit: 0123abc'),
+    post(9, '@parley', 'GUEST REMOVED Guest1'),
+    post(10, 'Guest1', 'AGREE #1'),
+    post(11, 'human', 'APPROVE #1'),
+    post(12, 'Pip', 'SATISFIED #7')
+  ])
+  // Before the invitation the same handle is an ordinary sender.
+  assert.deepEqual(entries.map(e => e.kind), ['decision', 'proposal', 'vote', 'event', 'message', 'message',
+    'message', 'message', 'event', 'message', 'approval', 'message'])
+  assert.equal(entries[3].title, 'Guest1 was invited as a guest')
+  assert.equal(entries[8].title, 'Guest access ended for Guest1')
+  assert.equal(entries[5].title, 'STATUS: WORKING | Looks like an agent')
+  assert.equal(entries[7].ref, 2)
+  assert.deepEqual(entries[7].evidence, [{ label: 'Commit', value: '0123abc' }])
+})

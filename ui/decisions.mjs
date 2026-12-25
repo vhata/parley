@@ -1,6 +1,6 @@
 // Reads decisions, proposals and milestones out of a room's messages. Pure,
 // so the browser and the command line derive the same answer from one log.
-import { missionOf, renameOf, statusOf } from './view.js'
+import { guestOf, missionOf, renameOf, statusOf } from './view.js'
 
 // A marker counts on the first line, or on the second directly after a
 // status line, so a quoted example lower in a message is never a vote.
@@ -27,6 +27,8 @@ export function digest(messages) {
   // Lookups and running counts keep a replay linear in the messages, apart
   // from the lists of names, however many handles and decisions a room has.
   const joined = new Set(), reports = new Map()
+  // People in order of arrival. A guest is one from the invitation onward.
+  const people = ['human'], guests = new Set()
   const decisionAt = new Map(), proposalAt = new Map(), open = new Set(), awaiting = new Set()
   let mission, last, current
   const note = (message, kind, who, text, ref) =>
@@ -86,7 +88,23 @@ export function digest(messages) {
         const pending = decisions.length && [...open, ...awaiting].sort((a, b) => a.id - b.id)
         for (const decision of pending || []) finish(decision, 'lapsed', message)
       } else {
-        note(message, /^ROOM (CLOSED|ARCHIVED)$/.test(body) ? 'closed' : 'event', '@parley', renameOf(message)?.text ?? firstLine(body))
+        const guest = guestOf(message)
+        if (guest && !guest.removed && !guests.has(guest.handle)) {
+          guests.add(guest.handle)
+          people.push(guest.handle)
+        }
+        note(message, /^ROOM (CLOSED|ARCHIVED)$/.test(body) ? 'closed' : 'event', '@parley',
+          renameOf(message)?.text ?? guest?.text ?? firstLine(body))
+      }
+      continue
+    }
+    // A guest talks and is never an agent: no vote, verdict, proposal,
+    // decision or request for help of theirs is counted, and the host's
+    // approval is not theirs to give.
+    if (guests.has(sender)) {
+      if (!joined.has(sender)) {
+        joined.add(sender)
+        note(message, 'guest joined', sender, '')
       }
       continue
     }
@@ -174,7 +192,7 @@ export function digest(messages) {
   for (const decision of decisions) decision.stalled = decision.state === 'open' && !decision.owed.length
   const waiting = agents.filter(name => reports.get(name)?.label === 'NEEDS HUMAN')
     .map(name => ({ agent: name, ...reports.get(name) }))
-  return { mission, last, agents, waiting, decisions, proposals, milestones }
+  return { mission, last, agents, people, waiting, decisions, proposals, milestones }
 }
 
 // Room text is data. Escaped, it cannot become a heading, link, image,
@@ -204,6 +222,7 @@ function proposalLine(p) {
 const wording = {
   mission: m => `Mission set by ${m.who}: ${m.text}`,
   joined: m => `${m.who} joined`,
+  'guest joined': m => `${m.who} joined as a guest`,
   event: m => m.text,
   closed: m => m.text,
   'needs human': m => `${m.who} needs the human: ${m.text || 'no detail given'}`,
@@ -226,7 +245,9 @@ export const describe = milestone => wording[milestone.kind](milestone).replace(
 export function markdown(room, data) {
   const out = [`# Huddle digest: ${plain(room)}`, '']
   if (!data.last) return out.concat('No messages yet.', '').join('\n')
-  out.push(`Through message #${data.last.id} at ${plain(data.last.ts)} UTC. Agents: ${names(data.agents)}.`, '')
+  // Rooms without guests keep the line they always had.
+  const people = data.people.length > 1 ? ` People: ${names(data.people)}.` : ''
+  out.push(`Through message #${data.last.id} at ${plain(data.last.ts)} UTC. Agents: ${names(data.agents)}.${people}`, '')
   if (data.mission) out.push(`Mission (#${data.mission.id}, by ${plain(data.mission.by)}): ${plain(data.mission.text)}`, '')
 
   const asks = [

@@ -96,6 +96,41 @@ expect_failure "$cli" rename names Fern Leaf
 "$cli" reopen names
 "$cli" rename names Fern Leaf
 
+# The interface reserves a handle for each person it invites. That person
+# may choose a name before posting, and nobody takes the handle from here.
+invite() { sqlite3 -init /dev/null "$db" "INSERT INTO msgs(room, sender, body) VALUES('$1', '@parley', 'GUEST $2');"; }
+"$cli" post guests Fern 'Ready'
+expect_failure "$cli" rename guests Guest1 Sam
+"$cli" post guests Guest2 'An agent may use a handle nobody was invited under'
+invite guests 'INVITED Guest1'
+before="$("$cli" latest guests)"
+for sender in Guest1 guest1 GUEST1; do
+  expect_failure "$cli" post guests "$sender" 'Not through the interface'
+  grep -Fq 'joined through the interface' <<< "$("$cli" post guests "$sender" 'Not through the interface' 2>&1 || true)"
+done
+expect_failure "$cli" rename guests Fern guest1
+expect_failure "$cli" rename guests human GUEST1
+expect_failure "$cli" rename guests guest1 Sam
+"$cli" rename guests Guest1 Sam
+"$cli" rename guests Guest1 Guest1
+"$cli" rename guests Guest1 Sam
+expect_failure "$cli" rename guests Fern sam
+expect_failure "$cli" post guests Sam 'A display name is no handle'
+invite guests 'REMOVED Guest1'
+expect_failure "$cli" post guests Guest1 'Still reserved'
+expect_failure "$cli" rename guests Fern Guest1
+"$cli" post elsewhere-guests Guest1 'Reserved in one room only'
+[[ "$(sqlite3 -init /dev/null "$db" "SELECT sender, body FROM msgs WHERE room = 'guests' AND id > $before ORDER BY id;")" = '@parley|RENAME Sam Guest1
+@parley|RENAME Guest1 Guest1
+@parley|RENAME Sam Guest1
+@parley|GUEST REMOVED Guest1' ]]
+# A room with no events yet has nothing to archive or reopen.
+grep -Fq 'Only closed rooms' <<< "$("$cli" archive untouched 2>&1 || true)"
+grep -Fq 'Only closed or archived rooms' <<< "$("$cli" reopen guests 2>&1 || true)"
+"$cli" close guests
+expect_failure "$cli" post guests Guest1 'Closed'
+grep -Fq 'is closed' <<< "$("$cli" post guests Guest1 'Closed' 2>&1 || true)"
+
 # Exercise the terminal-only prompts when Expect is available.
 if command -v expect >/dev/null; then
   expect <<'TCL'

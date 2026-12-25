@@ -115,9 +115,32 @@ export function renameOf({ sender, body }) {
   const match = sender === '@parley' && /^RENAME (-|[A-Za-z][A-Za-z0-9_-]{0,23}) ([^\r\n]+)$/.exec(body)
   if (!match) return
   const [, name, handle] = match
-  const subject = handle === 'human' ? 'You' : handle
+  // A guest may read this too, so the host is never "you".
+  const subject = handle === 'human' ? 'Host' : handle
   const text = name === '-' ? subject + ' reset the display name' : subject + ' set the display name to ' + name
   return { handle, name, text }
+}
+
+// The host's interface records each personal link it issues and revokes.
+// The handle follows the display-name rule, so it holds no spaces.
+export function guestOf({ sender, body }) {
+  const match = sender === '@parley' && /^GUEST (INVITED|REMOVED) ([A-Za-z][A-Za-z0-9_-]{0,23})$/.exec(body)
+  if (!match || /^(human|parley)$/i.test(match[2])) return
+  const [, event, handle] = match
+  const removed = event === 'REMOVED'
+  return { handle, removed, text: removed ? 'Guest access ended for ' + handle : handle + ' was invited as a guest' }
+}
+
+// Every handle that belongs to a person, with its role. Anyone else who
+// posts is an agent. A guest whose access ended is still a person, so
+// their earlier posts never turn into an agent's.
+export function people(messages) {
+  const roles = new Map([['human', 'host']])
+  for (const message of messages) {
+    const guest = guestOf(message)
+    if (guest && !guest.removed) roles.set(guest.handle, 'guest')
+  }
+  return roles
 }
 
 export function statusOf(body) {
@@ -159,10 +182,10 @@ export function replyOf({ id, body }, byId, marker) {
 }
 
 export function roster(messages) {
-  const agents = new Map()
+  const agents = new Map(), persons = people(messages)
   for (const message of messages) {
     const name = message.sender
-    if (name === 'human' || name === '@parley') continue
+    if (persons.has(name) || name === '@parley') continue
     const agent = agents.get(name) ?? { name }
     const status = statusOf(message.body)
     if (status) agent.report = { ...status, message }
@@ -194,7 +217,7 @@ export function swarm(agents, select, invite, displayName) {
   }
   const hub = el('div', 'hub')
   hub.append(avatar('human'))
-  hub.title = displayName('human') + ' · you'
+  hub.title = displayName('human') + ' · host'
   place(hub, 160, 74)
   const slots = [[56, 48], [264, 94], [244, 32], [76, 110], [158, 21], [163, 127]]
   agents.slice(0, slots.length).forEach((agent, i) => {

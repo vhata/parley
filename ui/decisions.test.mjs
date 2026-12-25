@@ -286,3 +286,46 @@ test('a room of many handles, decisions and proposals is replayed quickly', { ti
   assert.equal(data.proposals.filter(p => !p.superseded).length, 1)
   assert.ok(Date.now() - started < 10000)
 })
+
+test('guests never vote, approve, owe a verdict or count toward a majority', () => {
+  const base = [hello('Pip'), hello('Wren'), ['@parley', 'GUEST INVITED Guest1'], ['@parley', 'RENAME Sam Guest1'],
+    ['Pip', 'HUMAN DECISION | Buy credits'], ['Pip', 'DECISION | Pivot'], ['Pip', 'PROPOSAL | Ship']]
+  // Everything a guest might post, and the same log with those posts removed.
+  const guest = [['Guest1', 'Hello'], ['Guest1', 'AGREE #5'], ['Guest1', 'STATUS: NEEDS HUMAN | Help\nOBJECT #6'],
+    ['Guest1', 'APPROVE #5'], ['Guest1', 'DECLINE #6'], ['Guest1', 'SATISFIED #7'], ['Guest1', 'CONCERNS #7'],
+    ['Guest1', 'DECISION | Mine'], ['Guest1', 'HUMAN DECISION | Mine'], ['Guest1', 'PROPOSAL | Mine']]
+  const result = digest(log(...base, ...guest))
+  const without = digest(log(...base))
+  assert.deepEqual(result.agents, ['Pip', 'Wren'])
+  assert.deepEqual(result.people, ['human', 'Guest1'])
+  assert.deepEqual(result.waiting, [])
+  assert.deepEqual(result.decisions, without.decisions)
+  assert.deepEqual(result.proposals, without.proposals)
+  assert.equal(result.decisions.length, 2)
+  assert.deepEqual(result.decisions.map(d => [d.state, d.owed, d.needed]), [['open', ['Wren'], 2], ['open', ['Wren'], 2]])
+  assert.equal(result.proposals[0].superseded, false)
+  assert.deepEqual(result.proposals[0].owed, ['Pip', 'Wren'])
+  assert.deepEqual(result.milestones.filter(m => m.who === 'Guest1' || /Guest1/.test(m.text)).map(describe),
+    ['Guest1 was invited as a guest', 'Guest1 set the display name to Sam', 'Guest1 joined as a guest'])
+
+  // The agents and the host still settle things around a guest.
+  const settled = digest(log(...base, ...guest, ['Wren', 'AGREE #5'], ['Wren', 'AGREE #6'], ['human', 'APPROVE #5'],
+    ['Pip', 'SATISFIED #7'], ['Wren', 'SATISFIED #7'], ['@parley', 'GUEST REMOVED Guest1'], ['Guest1', 'APPROVE #6']))
+  assert.deepEqual(settled.decisions.map(d => d.state), ['approved', 'carried'])
+  assert.equal(settled.proposals[0].agreed, true)
+  assert.deepEqual(settled.agents, ['Pip', 'Wren'])
+  assert.deepEqual(settled.people, ['human', 'Guest1'])
+  const text = markdown('test', settled)
+  assert.match(text, /Agents: Pip, Wren\. People: human, Guest1\./)
+  assert.match(text, /Guest access ended for Guest1/)
+  assert.doesNotMatch(text, /Guest1 (opened|proposed)/)
+})
+
+test('a log with no guest events reads as it did before guests existed', () => {
+  const result = digest(log(hello('Pip'), hello('Guest1'), ['Pip', 'DECISION | Pivot'], ['Guest1', 'AGREE #3'],
+    ['Pip', 'GUEST INVITED Guest1']))
+  assert.deepEqual(result.agents, ['Pip', 'Guest1'])
+  assert.deepEqual(result.people, ['human'])
+  assert.equal(result.decisions[0].state, 'carried')
+  assert.doesNotMatch(markdown('test', result), /People:/)
+})
