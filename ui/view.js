@@ -77,13 +77,29 @@ export function avatar(name) {
 // does not add a Return. Keep all other whitespace exactly as written.
 export function messageParts(body) {
   const parts = []
-  const pattern = /^ {0,3}```[^`\r\n]*\r?\n([\s\S]*?)^ {0,3}```[ \t]*(?=\r?$)|(?<!`)`([^`\r\n]+)`(?!`)/gm
+  const pattern = /^ {0,3}```[^`\r\n]*\r?\n|(?<!`)`([^`\r\n]+)`(?!`)/gm
+  const closing = /^ {0,3}```[ \t]*(?=\r?$)/gm
+  let noMoreClosers = false
   let offset = 0
-  for (const match of body.matchAll(pattern)) {
+  for (let match; (match = pattern.exec(body));) {
+    let code = match[1]
+    const block = code === undefined
+    if (block) {
+      // After a failed search, no later opener can close either. Continue
+      // parsing inline snippets without searching that same tail again.
+      if (noMoreClosers) continue
+      closing.lastIndex = pattern.lastIndex
+      const end = closing.exec(body)
+      if (!end) {
+        noMoreClosers = true
+        continue
+      }
+      code = body.slice(pattern.lastIndex, end.index).replace(/\r?\n$/, '')
+      pattern.lastIndex = closing.lastIndex
+    }
     if (match.index > offset) parts.push({ text: body.slice(offset, match.index) })
-    const block = match[1] !== undefined
-    parts.push({ code: block ? match[1].replace(/\r?\n$/, '') : match[2], block })
-    offset = match.index + match[0].length
+    parts.push({ code, block })
+    offset = pattern.lastIndex
   }
   if (offset < body.length) parts.push({ text: body.slice(offset) })
   return parts

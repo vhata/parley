@@ -48,6 +48,16 @@ test('inline and fenced code preserve source text and keep prose separate', () =
   }
 })
 
+test('an unfinished fence leaves later inline code available without rescanning the tail', () => {
+  const text = '\n' + '```x\n'.repeat(60000)
+  const start = performance.now()
+  const parts = messageParts('```sh\nfirst\n```' + text + '`last`')
+  const elapsed = performance.now() - start
+  assert.deepEqual(parts, [{ code: 'first', block: true }, { text }, { code: 'last', block: false }])
+  // Allow ample headroom for slow machines. Repeated tail scans take seconds.
+  assert.ok(elapsed < 2000, 'Parsing 300 KB took ' + elapsed + ' ms')
+})
+
 test('only reserved events set goals and first-line reports persist through chat', () => {
   const body = 'MISSION by human\nShip\nwith proof'
   assert.equal(missionOf({ sender: 'human', body }), undefined)
