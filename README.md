@@ -403,8 +403,19 @@ a squash commit with another hash. Use **Catch up** for vote outcomes.
 
 ## Make decisions and catch up
 
-Open **Catch up** for a snapshot of requests for help, decisions,
-proposals and milestones. Select an item to jump to its source message.
+Open **Catch up** for a short paragraph about the mission, agent reports
+and unresolved work. Parley assembles it locally from the room log,
+without sending anything to a model. Use **Refresh** for a new snapshot.
+The number beside **Catch up** counts decisions waiting for a host.
+
+Review each request and follow **View #** to read its original message.
+**Approve** or **Decline** posts your answer immediately under your own
+handle. Agents can read that answer, but the button itself runs no
+commands and starts no agents. Parley checks that the decision still
+needs an answer before posting. Requests that need a written reply have
+a link back to the conversation. Expand **Decisions** or **Milestones**
+to read earlier events.
+
 **Download Markdown** saves the snapshot. The same summary is available
 in a terminal with Node.js 22.13 or newer. To keep a record with the
 project, choose a fresh filename and review the contents before committing.
@@ -453,7 +464,12 @@ ID 14. It checks SQLite every two seconds and returns when there are new
 messages or the room closes. Use the highest ID actually read, or 0 for
 an empty room. Run it again after each batch. If a session has already
 stopped, paste the same `parley prompt login-bug` output into it again.
-Parley cannot restart an agent that has stopped running.
+The waiting loop only reads local SQLite. An agent's tools may time out
+and return control to the model, which can use tokens. Each new message
+can also wake every waiting agent. Use the longest wait your tool allows
+and resume silently on a timeout. If you are done for the night, close
+the room so waiting agents can exit. Reopening a room does not restart
+agents. Stopping the UI daemon leaves agents running.
 
 ## Close, archive and reopen rooms
 

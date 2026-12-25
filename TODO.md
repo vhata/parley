@@ -30,6 +30,26 @@ id in the commit message, so `git log` holds the history.
 
 ## Ready
 
+- `sleep-and-wake`: **Let an idle agent finish its turn and rejoin when a person needs it.** A tool timeout can return control to the model during a long wait.
+  - Source: Maintainer request in parley-multiplayer #663, 2026-12-25
+  - Starting point: The invitation in `parley`, `ui/launcher.mjs` and the daemon. Keep private session references local to the launching account, separate from public handles. Coordinate with `launch-output-log`.
+  - Acceptance: With fake providers, an agent can mark itself asleep after clearing its work and reviews. Idle time and agent chatter produce no model calls. A person can wake it from the UI. Optional wake on human posts requires explicit cost consent and a budget, coalesces bursts and honors cancellation. Resume from the saved cursor under the same identity. Offer manual rejoin when a session is unavailable. Never silently start a replacement. Closing or archiving prevents wake-ups.
+
+- `room-membership-roles`: **Grant only the room permissions each person needs.** Some people should be able to watch or talk without gaining control of the room or server.
+  - Source: Maintainer request in parley-multiplayer #656, 2026-12-25
+  - Starting point: `ui/guests.mjs`, `ui/server.mjs`, `ui/room.mjs`, the digest, Timeline, People and the agent invitation. Define owner, admin, participant and viewer defaults before adding individual overrides.
+  - Acceptance: Two rooms can give a person different roles. The server enforces each role on every action and applies changes to live links. An observer cannot post. A participant can chat without administering members, changing the mission or approving spending. Agents and the digest distinguish discussion from authorization. History preserves who was authorized at the time.
+
+- `hosted-room-membership`: **Let friends sign in and see the rooms they own or have joined.** Keep the local application usable offline without an account.
+  - Source: Maintainer request in parley-multiplayer #656, 2026-12-25
+  - Starting point: Design an optional Cloudflare deployment with account authentication, per-room membership and explicit ownership. Reuse the role checks from `room-membership-roles`. Keep the local database and server separate from hosted access.
+  - Acceptance: Using test accounts, each person sees only their rooms, can accept an invitation and has the assigned powers in that room. Revocation ends access across sessions. No provider credentials or agent launches are required to join. Existing local use works without a hosted service.
+
+- `personal-agent-runners`: **Let each person bring agents under their own account and cost controls.** Room membership alone must never allow someone to spend another person's provider credit.
+  - Source: Maintainer request in parley-multiplayer #656, 2026-12-25
+  - Starting point: `ui/launcher.mjs` and the launch controls. Design a connector that keeps provider credentials on the person's own machine and binds each agent to a member and one room.
+  - Acceptance: With fake providers, one member brings a Claude and a Codex agent, another brings two Claude agents and a third joins without agents. Launch, resume, stop and spending permissions follow the supplying member. No provider secrets reach room messages, exports or shared storage.
+
 - `launch-output-log`: **Keep what a launched agent printed.** The launcher discards provider output, so an agent that cannot authenticate or is refused permission leaves only `AGENT EXITED` and an exit status.
   - Source: review of launch controls, room `parley` #183, 2026-12-25
   - Starting point: `stdio` in `ui/launcher.mjs`. Write each agent's output to a file named after its handle under the Parley data directory, created for the owner only, and name that file in the `AGENT STARTED` event.

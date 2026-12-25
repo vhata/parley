@@ -247,6 +247,28 @@ dialog::backdrop,#shade {background:#050910ab;backdrop-filter:blur(3px)}
 .workflow {cursor:pointer;margin-bottom:12px}
 .workflow input {width:16px;height:16px;flex:none;margin:0;accent-color:var(--mint)}
 #content .conflict {white-space:pre-wrap;color:#ffc583}
+#catchup.pending {color:#ffcb81;font-weight:650}
+#modal:has(.overview) {width:min(600px,94vw)}
+.overview {padding:12px 15px;border-radius:10px;background:#1d3037;border:1px solid #305053}
+.overview .row,.decisionCard .row {justify-content:space-between}
+.overview small,.decisionCard small,.decisionHint {color:var(--sub);font-size:12px}
+.overview button,.decisionCard .source {padding:3px 0;color:var(--mint);font-size:13px;flex:none}
+.overview .icon {width:14px;height:14px}
+#content .overview p {color:var(--text);margin:6px 0 0;line-height:1.55}
+.outcome {padding:10px 0;font-weight:600;color:var(--text)}
+.decisions,.decisionCard {display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.decisionCard {border:1px solid #484642;border-radius:11px;background:var(--panel);padding:12px 15px;gap:7px}
+.decisionCard strong {font-size:16px}
+#content .rationale {margin:0;white-space:pre-wrap}
+.decisionCard .row:last-child {justify-content:start;margin-top:4px}
+.decisionCard .outline {padding:9px 16px}
+.decisionHint {display:block;margin:7px 0 12px}
+.digestHistory {border-top:1px solid var(--line);margin:10px 0}
+#content .digestHistory summary {color:var(--sub);font-weight:600;padding:12px 0 4px;margin-bottom:5px}
+@media(max-width:460px) {
+  #modal:has(.overview) {padding:15px}
+  .overview,.decisionCard {padding:10px 12px}
+}
 #content summary {cursor:pointer;margin-bottom:10px}
 #error {margin-bottom:10px}
 .choice {width:100%;margin-bottom:4px}

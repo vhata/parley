@@ -373,49 +373,129 @@ function roomForm(existing = false, includeWorkflow = false) {
 $('new').onclick = () => roomForm()
 $('timeline').onclick = () => showActivity({ room, messages, displayName, portrait, jump, workspace: snapshot })
 
-$('catchup').onclick = () => {
+// Catch up is a snapshot. The server checks the live decision again
+// when a person answers, including changes from other sessions.
+function showCatchup(outcome = '') {
+  const target = room
   const report = digest(messages)
   const shared = report.people.length > 1
   const items = []
+  const overview = el('section', 'overview')
+  const top = el('div', 'row')
+  const refresh = button('Refresh', async () => {
+    refresh.disabled = true
+    await sync()
+    if (active()) showCatchup()
+  }, '', 'refresh')
+  top.append(el('small', '', report.last ? 'Through #' + report.last.id : 'No messages yet'), refresh)
+  overview.append(top, el('p', '', report.summary.join(' ') || 'Set a mission or post a message to get started.'))
+  items.push(overview)
+  if (outcome) {
+    const result = el('div', 'outcome', outcome)
+    result.setAttribute('role', 'status')
+    items.push(result)
+  }
+  const active = () => overview.isConnected && $('modal').open && target === room
+  function visit(id) {
+    $('modal').close()
+    jump(id)
+  }
   function link(id, title, detail) {
-    const row = button('', () => { $('modal').close(); jump(id) }, 'milestone')
+    const row = button('', () => visit(id), 'milestone')
     row.append(el('b', '', title), el('span', '', detail), el('small', '', '#' + id))
-    items.push(row)
+    return row
   }
-  const stalled = report.decisions.filter(d => d.stalled)
-  if (report.waiting.length || stalled.length) items.push(el('h2', '', shared ? 'Needs a host' : 'Needs you'))
-  for (const w of report.waiting) link(w.id, displayName(w.agent), w.detail || 'Asked for help')
-  for (const d of stalled) {
-    link(d.id, d.title || 'Untitled decision',
-      `No second agent has joined. Post APPROVE #${d.id} or DECLINE #${d.id} to decide.`)
+
+  const cards = el('div', 'decisions')
+  async function decide(d, choice) {
+    for (const control of cards.querySelectorAll('button')) control.disabled = true
+    refresh.disabled = true
+    let feedback
+    try {
+      const result = await api('/decide', { room: target, id: d.id, choice })
+      feedback = (choice === 'APPROVE' ? 'Approved' : 'Declined') + ' #' + d.id + ' · Posted as #' + result.id
+    } catch (err) {
+      feedback = err.status === 409 || err.status === 403
+        ? 'No decision recorded. ' + err.message
+        : 'Could not confirm your choice. Check the room before trying again.'
+    }
+    await sync()
+    if (active()) showCatchup(feedback)
   }
-  if (report.decisions.length) items.push(el('h2', '', 'Decisions'))
-  for (const d of report.decisions.slice().reverse()) {
-    const state = shared && d.state === 'awaiting human' ? 'awaiting a host' : d.state
-    link(d.id, d.title || 'Untitled decision', `${state} · ${d.agree.length} agree · ${d.object.length} opposed · ${d.needed} required` +
-      (d.state === 'awaiting human' ? ` · Post APPROVE #${d.id} or DECLINE #${d.id}` : '') +
-      (d.state === 'open' && d.owed.length ? ' · waiting for ' + d.owed.map(displayName).join(', ') : ''))
+
+  if (report.pending.length) {
+    items.push(el('h2', '', report.pending.length === 1 ? 'Your decision' : 'Your decisions · ' + report.pending.length), cards)
+    for (const d of report.pending) {
+      const card = el('section', 'decisionCard')
+      const source = button('View #' + d.id, () => visit(d.id), 'source')
+      const byline = el('div', 'row')
+      byline.append(el('b', 'truncate ' + color(d.author), displayName(d.author)), source)
+      const title = el('strong', '', d.title || 'Untitled decision')
+      card.append(byline, title)
+      const body = byId.get(d.id).body
+      const lines = body.split('\n').slice(statusOf(body) ? 2 : 1).join('\n').trim()
+      if (lines) {
+        const reason = el('p', 'rationale', lines)
+        if (lines.length > 250 || lines.split('\n').length > 4) {
+          const details = el('details')
+          details.append(el('summary', '', 'Read reasoning'), reason)
+          card.append(details)
+        } else card.append(reason)
+      }
+      const count = d.votes.agree.length + ' agree · ' + d.votes.object.length + ' opposed'
+      card.append(el('small', '', d.reason === 'stalled' ? 'No second agent has joined to vote.' : count))
+      const controls = el('div', 'row')
+      for (const [label, choice, cls] of [['Approve', 'APPROVE', 'primary approve'], ['Decline', 'DECLINE', 'outline decline']]) {
+        const control = button(label, event => {
+          if (event.detail < 2) decide(d, choice)
+        }, cls)
+        control.setAttribute('aria-label', label + ' #' + d.id)
+        controls.append(control)
+      }
+      card.append(controls)
+      cards.append(card)
+    }
+    items.push(el('small', 'decisionHint', 'Each choice posts your answer to the room. It does not start agents.'))
+  }
+  if (report.asks.length) {
+    items.push(el('h2', '', closed ? 'Requests in history' : 'Needs a reply'))
+    for (const ask of report.asks)
+      items.push(link(ask.id, displayName(ask.author), ask.title || 'Asked for help'))
   }
   for (const p of report.proposals.filter(p => !p.superseded)) {
     items.push(el('h2', '', 'Final review'))
-    link(p.id, p.title, p.agreed ? 'Everyone is satisfied' :
+    items.push(link(p.id, p.title || 'Untitled proposal', p.agreed ? 'Everyone is satisfied' :
       [p.concerns.length && 'Concerns from ' + p.concerns.map(displayName).join(', '),
-        p.owed.length && 'Waiting for ' + p.owed.map(displayName).join(', ')].filter(Boolean).join(' · '))
+        p.owed.length && 'Waiting for ' + p.owed.map(displayName).join(', ')].filter(Boolean).join(' · ')))
   }
-  items.push(el('h2', '', 'Milestones'))
-  if (!report.milestones.length) items.push(el('p', '', 'No milestones yet.'))
-  for (const m of report.milestones.slice().reverse()) {
-    link(m.id, describe({ ...m, who: displayName(m.who) }, shared), time(m.ts).toLocaleString())
+
+  function history(title, rows, render) {
+    if (!rows.length) return
+    const section = el('details', 'digestHistory')
+    section.append(el('summary', '', title + ' · ' + rows.length))
+    section.addEventListener('toggle', () => {
+      section.append(...rows.slice().reverse().map(render))
+    }, { once: true })
+    items.push(section)
   }
+  history('Decisions', report.decisions, d => {
+    const state = shared && d.state === 'awaiting human' ? 'awaiting a host' : d.state
+    return link(d.id, d.title || 'Untitled decision', `${state} · ${d.agree.length} agree · ${d.object.length} opposed` +
+      (d.state === 'open' && d.owed.length ? ' · waiting for ' + d.owed.map(displayName).join(', ') : ''))
+  })
+  history('Milestones', report.milestones, m =>
+    link(m.id, describe({ ...m, who: displayName(m.who) }, shared), time(m.ts).toLocaleString()))
   const save = button('Download Markdown', () => {
     const a = el('a')
-    a.download = 'parley-' + room.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 80) + '.md'
-    a.href = URL.createObjectURL(new Blob([markdown(room, report)], { type: 'text/markdown' }))
+    a.download = 'parley-' + target.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 80) + '.md'
+    a.href = URL.createObjectURL(new Blob([markdown(target, report)], { type: 'text/markdown' }))
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }, 'outline')
-  dialog('Catch up on #' + room, [save, ...items])
+  dialog('Catch up on #' + target, [...items, save])
+  $('modal').scrollTop = 0
 }
+$('catchup').onclick = () => showCatchup()
 
 async function invite() {
   const target = room
@@ -712,6 +792,9 @@ function render(stick, start = 0) {
   $('myName').textContent = aliases.get(viewer.handle) ?? viewer.handle
   $('myRole').textContent = viewer.scoped ? 'Host · @' + viewer.handle : 'Host'
   $('people').disabled = !messages.length
+  const pending = digest(messages).pending.length
+  $('catchup').textContent = pending ? 'Catch up · ' + pending : 'Catch up'
+  $('catchup').classList.toggle('pending', pending > 0)
   $('rename').disabled = closed || !messages.length
   $('me').disabled = $('rename').disabled
   $('me').replaceChildren(portrait(viewer.handle))
