@@ -15,6 +15,7 @@ header,.section,.row,footer,.byline,h2,button,#locked,#searchbar,.file,.branch,.
 header {height:68px;flex:none;padding:0 20px;border-bottom:1px solid var(--line)}
 nav header {font-size:21px;letter-spacing:-.6px;gap:11px}
 main header {padding:0 var(--pad)}
+main header button {flex:none}
 h1,h2,h3,p {margin:0}
 h1,h3 {font-size:19px;letter-spacing:-.35px}
 h1,.truncate,h2,#revision {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
