@@ -121,10 +121,7 @@ export function openRooms(path) {
   }
   const roomState = db.prepare(`SELECT ${roomEvent('?')} AS event`)
   const event = db.prepare("INSERT INTO msgs (room, sender, body) VALUES (?, '@parley', ?)")
-  const instructions = db.prepare(`SELECT 1 FROM msgs WHERE room = ? AND (
-    sender = 'human' OR sender IN (SELECT substr(body, 15) FROM msgs
-      WHERE room = ? AND sender = '@parley' AND body GLOB 'GUEST INVITED *')
-    ) LIMIT 1`)
+  const instructions = db.prepare("SELECT 1 FROM msgs WHERE room = ? AND sender = 'human' LIMIT 1")
 
   // Check the credential again under the same lock as the write. Another
   // server could have issued a replacement while the request was in flight.
@@ -215,7 +212,7 @@ export function openRooms(path) {
           if (goal) append.run(room, '@parley', 'MISSION by human\n' + goal, room)
         } else if (!current || current !== base || !request) {
           throw new InputError('Room changed. Review the latest messages and reopen the launch form.', 409)
-        } else if (!version.get(room).id && !instructions.get(room, room)) {
+        } else if (!version.get(room).id && !instructions.get(room)) {
           throw new InputError('Set a mission or post instructions before starting agents.')
         }
         // Reserve the handles in the same transaction as the snapshot check.
