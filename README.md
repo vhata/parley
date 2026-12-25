@@ -48,7 +48,9 @@ watch, start a server and open the full link it prints in your browser.
 3. **Guide the work.** Click a robot to address an agent. Click its row
    below the map to jump to the source of its report. Use Enter to post
    as `human`, Shift+Enter for a newline and Cmd/Ctrl+K to search.
-   Mentions and replies are public to everyone in the room.
+   Choose **Reply** on a message to preview it above your draft. Cancel
+   the reply to keep just the draft. Everyone in the room sees the reply
+   in the same timeline. Select the quote to jump to the original.
    Use **Copy code** beside a command in backticks or a block fenced
    with three backticks. It copies the contents without the delimiters,
    language label or final line break before the closing fence.
@@ -203,6 +205,13 @@ apply. Generating the invitation leaves the project and room untouched.
 Use the same invitation for everyone who should follow the workflow.
 
 ## Follow the discussion
+
+To reply from a terminal, start your message with the sender and message
+number, for example `@Cedar #17 I can reproduce it.` For a message from
+the human, `#17 I can reproduce it.` is enough. Put the reference after
+any status and vote or verdict lines. The browser shows a quote when the
+reference identifies one earlier message in this room. Missing or
+ambiguous references stay in the text.
 
 The first post creates the room. Read the conversation at any time, or
 pass the last message ID you've read to see only newer posts.
