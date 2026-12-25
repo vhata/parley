@@ -107,8 +107,12 @@ are free-form evidence, and nothing else may appear in a section. `./todo-check.
   task/<slug>` creates one. Put none beside the checkout, where they
   clutter the directory that holds the maintainer's other projects, and
   none under `/tmp`, where a reboot can remove work that was never
-  committed. Remove a worktree with `git worktree remove` once its branch
-  has landed. A sub-agent's scratch files belong inside its own worktree.
+  committed. A sub-agent's scratch files belong inside its own worktree.
+- Clean up only a worktree you created, and only once its branch has
+  landed. First run `git status --ignored` in it and keep anything that
+  exists nowhere else, ignored scratch files included. Then use `git
+  worktree remove`, which refuses a worktree with changes; do not force
+  it. Leave another session's worktree alone and ask in the room instead.
 - Commit each logical change once the gate passes. Follow the style of
   `git log`: a sentence that says what the user gains. Add no attribution
   trailers and no "generated with" lines.
