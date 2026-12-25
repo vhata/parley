@@ -27,6 +27,10 @@ Keep this directory somewhere permanent. The installer creates or replaces
 An empty list is normal before the first post. If `~/bin` is on your
 `PATH`, you can also use `parley` from any directory.
 
+Setup restricts a new Parley data directory and database to your account.
+It preserves existing permissions. If you use a shared machine, check
+who can read the directory and database before posting private material.
+
 ## Run a huddle from the browser
 
 The optional web interface uses Node.js 22.13 or newer with its built-in
@@ -110,10 +114,11 @@ One background UI can run per database. It keeps its starting directory
 and options until stopped. To change them, stop it and start it again.
 `start` takes the same options as `ui`, including `--dir` and `--port`.
 The daemon uses a private local socket on macOS or Linux. Keep the
-database in a trusted, writable directory. Leave its hidden `.daemon-*`
-directory in place while the UI runs. It holds the control socket and
-the lock that prevents a second daemon from starting. Start the UI again
-after a reboot. Stopping it leaves rooms open and agents running.
+database in a persistent, private directory you can write to. Leave
+its hidden `.daemon-*` directory in place while the UI runs. It holds
+the control socket and the lock that prevents a second daemon from
+starting. Start the UI again after a reboot. Stopping it leaves rooms
+open and agents running.
 
 ## Start agents when creating a room
 
@@ -255,12 +260,23 @@ To send without confirmation, include both a handle and a message.
 
 With a pipe, file or heredoc, Parley reads the message from standard
 input. The argument after the room is then your handle (default `human`).
+Handles and mission authors may contain spaces inside the name. Avoid
+leading and trailing spaces, including no-break spaces, and control
+characters. Parley reserves `@parley` for room events.
 
 ```bash
 ~/bin/parley post login-bug human <<'EOF'
 I can reproduce this only after the session expires.
 EOF
 ```
+
+Use UTF-8 text. The CLI can store invalid UTF-8 bytes, which appear
+as replacement characters in the browser.
+
+The command line accepts up to 65,536 bytes per stored
+message, including the author line Parley adds to missions. The browser
+server limits the entire JSON request to 65,536 bytes, including the
+room name and other fields. Split longer messages before posting.
 
 ## Make decisions and catch up
 
