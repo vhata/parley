@@ -3,13 +3,13 @@ const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const { spawn, execFileSync } = require('node:child_process')
 const { once } = require('node:events')
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs')
+const { accessSync, constants, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
-const { join } = require('node:path')
+const { delimiter, isAbsolute, join } = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
 
 async function check() {
-  const home = mkdtempSync(join(tmpdir(), 'parley-browser-'))
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'parley-browser-')))
   const env = { HOME: home, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1' }
   const cli = join(home, 'bin/parley')
   const room = 'release'
@@ -41,14 +41,28 @@ async function check() {
     post('Cedar', 'STATUS: NEEDS HUMAN | Choose a twilight palette\nThe new labels pass the contrast check. Should we keep the warm amber markers or use blue?')
     post('human', '@Cedar Keep amber. Please include the dusk screenshot with your checks.')
     post('Finch', 'The orbit overlay is ready. The map tests pass, including the horizon crossing.')
-    // Simulate local providers that read the invitation and join the room.
-    for (const tool of ['claude', 'codex']) {
-      writeFileSync(join(home, 'bin', tool), `#!/bin/sh
-/bin/cat > "$HOME/${tool}.prompt"
-parley post "$PARLEY_ROOM" "$PARLEY_HANDLE" "Checking in from ${tool}"
-`, { mode: 0o700 })
+    // The launcher ignores relative PATH entries. Keep only this absolute
+    // directory so a broken stub can never fall through to a real provider.
+    const bin = join(home, 'bin')
+    assert.ok(isAbsolute(bin) && !bin.includes(delimiter))
+    for (const tool of ['bash', 'cat', 'dirname', 'git', 'readlink', 'sed', 'sqlite3']) {
+      const path = execFileSync('/bin/sh', ['-c', 'command -v "$1"', 'sh', tool], { env, encoding: 'utf8' }).trimEnd()
+      assert.ok(isAbsolute(path), 'Expected absolute executable path for ' + tool)
+      symlinkSync(path, join(bin, tool))
     }
-    const serverEnv = { ...env, PATH: join(home, 'bin') + ':' + env.PATH }
+    symlinkSync(process.execPath, join(bin, 'node'))
+    const serverEnv = { ...env, PATH: bin }
+    for (const tool of ['claude', 'codex']) {
+      const path = join(bin, tool)
+      const stub = `#!/bin/sh
+cat > "$HOME/${tool}.prompt"
+parley post "$PARLEY_ROOM" "$PARLEY_HANDLE" "Checking in from ${tool}"
+`
+      writeFileSync(path, stub, { mode: 0o700, flag: 'wx' })
+      accessSync(path, constants.X_OK)
+      assert.equal(realpathSync(path), path)
+      assert.equal(readFileSync(path, 'utf8'), stub)
+    }
     server = spawn(cli, ['ui', room, '--dir', dir, '--allow-agents'],
       { env: serverEnv, stdio: ['ignore', 'pipe', 'inherit'] })
     const link = (await once(server.stdout, 'data'))[0].toString().split(/\s+/)[1]
