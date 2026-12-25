@@ -36,7 +36,9 @@ $('inspect').onclick = () => panel('details')
 $('menu').onclick = () => panel('sidebar')
 for (const item of document.querySelectorAll('[data-dismiss]')) item.onclick = () => panel()
 
+let dialogVersion = 0
 function dialog(title, items, label, action) {
+  const version = ++dialogVersion
   $('heading').textContent = title
   $('content').replaceChildren(...items)
   $('error').textContent = ''
@@ -48,11 +50,11 @@ function dialog(title, items, label, action) {
     submit.disabled = true
     try {
       await action()
-      $('modal').close()
+      if (dialogVersion === version) $('modal').close()
     } catch (err) {
-      $('error').textContent = err.message
+      if (dialogVersion === version) $('error').textContent = err.message
     } finally {
-      submit.disabled = false
+      if (dialogVersion === version) submit.disabled = false
     }
   }
   $('modal').showModal()
@@ -215,8 +217,13 @@ $('catchup').onclick = () => {
     row.append(el('b', '', title), el('span', '', detail), el('small', '', '#' + id))
     items.push(row)
   }
-  if (report.waiting.length) items.push(el('h2', '', 'Needs you'))
+  const stalled = report.decisions.filter(d => d.stalled)
+  if (report.waiting.length || stalled.length) items.push(el('h2', '', 'Needs you'))
   for (const w of report.waiting) link(w.id, w.agent, w.detail || 'Asked for help')
+  for (const d of stalled) {
+    link(d.id, d.title || 'Untitled decision',
+      `No second agent has joined. Post APPROVE #${d.id} or DECLINE #${d.id} to decide.`)
+  }
   if (report.decisions.length) items.push(el('h2', '', 'Decisions'))
   for (const d of report.decisions.slice().reverse()) {
     link(d.id, d.title || 'Untitled decision', `${d.state} · ${d.agree.length} agree · ${d.object.length} opposed · ${d.needed} required` +
@@ -246,10 +253,11 @@ $('catchup').onclick = () => {
 
 async function invite() {
   const target = room
+  const version = ++dialogVersion
   try {
     const path = '/prompt?room=' + encodeURIComponent(target)
     const { prompt } = await api(path)
-    if (target !== room || closed) return
+    if (version !== dialogVersion || target !== room || closed) return
     const text = el('textarea')
     text.readOnly = true
     text.rows = 9

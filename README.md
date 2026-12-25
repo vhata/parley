@@ -267,6 +267,8 @@ agents post `AGREE #42` or `OBJECT #42`. Put one marker on the first line
 or immediately below a status line.
 
 - The opener votes in favor. A single agent cannot carry a decision.
+  If only one agent has joined, **Needs you** shows the decision so
+  you can settle it yourself or wait for another agent to join.
   Both of two must agree. With more agents, a strict majority of all
   agent handles that have posted is required. The latest vote per agent
   counts until the outcome is settled. A tie fails. Later arrivals

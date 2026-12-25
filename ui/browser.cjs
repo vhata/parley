@@ -133,6 +133,29 @@ parley post "$PARLEY_ROOM" "$PARLEY_HANDLE" "Checking in from ${tool}"
     await page.click('#confirm')
     await visible('#goal:has-text("Review the dusk view")')
     assert.match(execFileSync(cli, ['mission', room], { env, encoding: 'utf8' }), /Review the dusk view/)
+    // Finish an earlier mission save while another dialog has an unsaved draft.
+    for (const status of [200, 409]) {
+      await page.click('#edit')
+      await page.fill('#content textarea', 'Late save')
+      let release
+      const held = new Promise(resolve => { release = resolve })
+      await page.route('**/post', async route => {
+        await held
+        await route.fulfill({ status, json: status === 200 ? {} : { error: 'Old conflict' } })
+      }, { times: 1 })
+      const sent = page.waitForRequest('**/post')
+      const saved = page.evaluate(() => document.querySelector('#confirm').onclick())
+      await sent
+      await page.keyboard.press('Escape')
+      await page.click('#new')
+      await page.getByLabel('Room name').fill('keep-my-draft')
+      release()
+      await saved
+      assert.ok(await page.isVisible('#modal'), 'A late response dismissed the new dialog')
+      assert.equal(await page.getByLabel('Room name').inputValue(), 'keep-my-draft')
+      assert.equal(await page.textContent('#error'), '')
+      await page.keyboard.press('Escape')
+    }
     post('Finch', '<img src=x onerror=alert(1)>')
     await visible('article:has-text("onerror")')
     assert.equal(await page.locator('article img').count(), 0)
@@ -172,6 +195,12 @@ parley post "$PARLEY_ROOM" "$PARLEY_HANDLE" "Checking in from ${tool}"
     assert.equal(await page.inputValue('#message'), 'Start here')
     await page.click('#send')
     await visible('article:has-text("Start here")')
+    post('River', 'HUMAN DECISION | Invite a reviewer?', "today's mission")
+    await visible('article:has-text("Invite a reviewer?")')
+    await page.click('#catchup')
+    await visible('.milestone:has-text("No second agent")')
+    await visible('.milestone:has-text("Post APPROVE #")')
+    await page.keyboard.press('Escape')
     execFileSync(cli, ['close', "today's mission"], { env })
     await visible('#locked')
     assert.equal(await page.isVisible('#composer'), false)
