@@ -262,9 +262,14 @@ function summarize(data, reports, current, shared) {
   // The newest decision, when it came after the proposal on the table and
   // is not about to be listed as needing an answer.
   const decision = data.decisions.at(-1)
-  if (decision && !(current?.id > decision.id) && !data.pending.some(item => item.id === decision.id)) {
+  // A room that takes no posts cannot vote or be answered, so what it left
+  // unfinished is reported as that and nothing is asked of anyone.
+  const left = data.state === 'open' ? [] : data.decisions.filter(d => ['open', 'awaiting human'].includes(d.state))
+  if (left.length === 1) out.push(`Decision #${left[0].id}, “${clip(left[0].title, 80) || 'Untitled'}”, was left unsettled when the room closed.`)
+  else if (left.length) out.push(`${left.length} decisions were left unsettled when the room closed.`)
+  else if (decision && !(current?.id > decision.id) && !data.pending.some(item => item.id === decision.id)) {
     const fate = { open: 'is being voted on', carried: 'carried', rejected: 'was rejected', approved: 'was approved',
-      declined: 'was declined', lapsed: 'lapsed with the old mission', 'awaiting human': `awaits ${whose} answer` }
+      declined: 'was declined', lapsed: 'lapsed with the old mission' }
     out.push(`Decision #${decision.id}, “${clip(decision.title, 80) || 'Untitled'}”, ${fate[decision.state]}.`)
   }
 
@@ -272,7 +277,7 @@ function summarize(data, reports, current, shared) {
   if (ids.length === 1) out.push(`Decision ${ids[0]}, “${clip(data.pending[0].title, 80) || 'Untitled'}”, needs ${whose} answer.`)
   else if (ids.length) out.push(`${ids.length > 3 ? ids.length + ' decisions' : 'Decisions ' + several(ids)} need ${whose} answer.`)
   // Only marked requests are tracked. A question in plain text is not.
-  else if (!data.asks.length) out.push(`No recorded request is waiting for ${who}.`)
+  else if (!data.asks.length && data.state === 'open') out.push(`No recorded request is waiting for ${who}.`)
   return out
 }
 
