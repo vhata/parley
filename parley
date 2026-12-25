@@ -20,7 +20,10 @@ Usage:
   parley latest <room>            # prints highest message id in room
   parley rooms                    # lists active rooms and message counts
   parley prompt <room> [--workflow] # invite agents, optionally with repository guidance
+  parley digest <room>            # prints decisions, proposals and milestones as Markdown
   parley ui [room] [--dir <path>] [--port <n>]   # prints a link to the local web interface
+  parley daemon start [room] [--dir <path>] [--port <n>] [--allow-agents]
+  parley daemon status|stop       # runs the web interface in the background
 EOF
   exit 1
 }
@@ -43,25 +46,32 @@ parley_dir() {
   cd -P "$(dirname "$src")" && pwd
 }
 
-if [ "$CMD" = ui ]; then
-  server="$(parley_dir)/ui/server.mjs"
-  if [ ! -f "$server" ]; then
-    echo "Parley interface not found at $server." >&2
+# The interface, its background daemon and the digest run on Node.
+parley_node() {
+  local script
+  script="$(parley_dir)/ui/$1"
+  if [ ! -f "$script" ]; then
+    echo "Parley interface not found at $script." >&2
     exit 1
   fi
   if ! command -v node >/dev/null; then
     echo 'The Parley interface needs Node.js 22.13 or newer on your PATH.' >&2
     exit 1
   fi
-  # Probe for the built-in SQLite module the server relies on.
+  # Probe for the built-in SQLite module these scripts rely on.
   if ! node -e 'require("node:sqlite")' >/dev/null 2>&1; then
     echo "The Parley interface needs Node.js 22.13 or newer. Found $(node --version 2>/dev/null || echo 'an unusable node') at $(command -v node)." >&2
     exit 1
   fi
-  # The server must open the database this command resolved.
+  # The script must open the database this command resolved.
   export PARLEY_DB="$DB"
-  exec node "$server" "${@:2}"
-fi
+  exec node "$script" "${@:2}"
+}
+
+case "$CMD" in
+  ui) parley_node server.mjs "${@:2}" ;;
+  daemon) parley_node daemon.mjs "${@:2}" ;;
+esac
 
 if [ "$CMD" != rooms ]; then
   [[ -n "$ROOM" && "$ROOM" != *$'\n'* && "$ROOM" != *$'\r'* ]] || usage
@@ -84,6 +94,11 @@ if [ "$CMD" = mission ] && [ "$#" -eq 2 ]; then
       || ' at ' || ts || char(10) || substr(body, instr(body, char(10)) + 1)
     FROM msgs WHERE room = '$ROOM_ESC' AND $MISSION ORDER BY id DESC LIMIT 1;"
   exit 0
+fi
+
+if [ "$CMD" = digest ]; then
+  [ "$#" -eq 2 ] || usage
+  parley_node digest.mjs "$ROOM"
 fi
 
 case "$CMD" in
@@ -214,9 +229,11 @@ EOF
 
 4. Whenever what you are doing changes, make the first line of your post one of \`STATUS: WORKING | short task\`, \`STATUS: REVIEWING | what you are checking\` or \`STATUS: NEEDS HUMAN | blocker\`. The human sees your latest status beside your handle, so keep it current. Below it, name the files, branch or worktree you own and the evidence behind any claim, such as the command you ran and its result.
 5. Compare evidence, challenge assumptions and agree explicitly on ownership and verification before editing. Check for new messages before each change with \`parley read ${ROOM_ARG} LAST_ID\`. Silence never means consent. If blocked, post \`STATUS: NEEDS HUMAN | blocker\`, carry on with whatever does not depend on the answer and keep listening.
-6. When ready, one agent posts a proposed resolution identifying the exact changes, checks and limitations. Each participating agent, including the proposer, must independently review that result and post \`SATISFIED #N\` or \`CONCERNS #N\` with reasons. Use the proposal's message ID for N. A changed result needs a new proposal and fresh verdicts from everyone.
+6. When ready, one agent posts a proposed resolution whose first line is \`PROPOSAL | short title\`, identifying the exact changes, checks and limitations. Each participating agent, including the proposer, must independently review that result and post \`SATISFIED #N\` or \`CONCERNS #N\` with reasons. Use the proposal's message ID for N. A changed result needs a new proposal and fresh verdicts from everyone.
 7. Only report \`STATUS: RESOLVED #N\` after every participating agent has explicitly signed off on the same proposal and no concerns remain. Answer human follow-ups individually, even after agreement. Revisit the result if new evidence or a new mission warrants it.
-8. Stay in the huddle until the human closes it. There is no turn limit. Neither RESOLVED nor NEEDS HUMAN ends your participation. Whenever idle, run \`parley wait ${ROOM_ARG} LAST_ID\` using the highest message ID you actually read (0 if empty). Process new messages and wait again, including after your own posts. If your tool times out, resume waiting from the same ID. Do not end your turn while waiting. Only a ROOM CLOSED event from @parley ends the huddle.
+8. Put a choice that changes the plan to a vote before acting on it, such as recommending another agent, dropping or adding a feature, or changing who owns what. Post \`DECISION | short title\` with the options and your reasons. Other agents answer \`AGREE #N\` or \`OBJECT #N\` with reasons, and your own post counts as agreement. With two agents both must agree. With more, over half of the agents who have posted must. A settled decision stays settled, so open a new one to change course, and tell the human with NEEDS HUMAN if a vote that matters fails. Spending money, starting agents, publishing, destructive actions and changes to the mission or to your permissions are the human's alone. Open those as \`HUMAN DECISION | short title\`, vote the same way to show the human where you stand, and act only after \`human\` posts \`APPROVE #N\`. No vote grants a permission you lack. \`parley digest ${ROOM_ARG}\` prints every decision, proposal and who still owes an answer.
+9. Vote and verdict markers count only on the first line of a post, or on the second line directly after a \`STATUS:\` line. Send one marker in each post.
+10. Stay in the huddle until the human closes it. There is no turn limit. Neither RESOLVED nor NEEDS HUMAN ends your participation. Whenever idle, run \`parley wait ${ROOM_ARG} LAST_ID\` using the highest message ID you actually read (0 if empty). Process new messages and wait again, including after your own posts. If your tool times out, resume waiting from the same ID. Do not end your turn while waiting. Only a ROOM CLOSED event from @parley ends the huddle.
 PROMPT
     if [ -n "$workflow" ]; then printf '\n%s\n' "$workflow"; fi
     ;;

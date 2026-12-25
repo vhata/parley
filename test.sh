@@ -125,7 +125,9 @@ grep -Fq 'Do you both agree?' <<< "$history"
 prompt="$("$cli" prompt demo)"
 for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOSED' \
   'parley mission demo' 'MISSION by' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
-  'STATUS: NEEDS HUMAN |' 'STATUS: RESOLVED #N'; do
+  'STATUS: NEEDS HUMAN |' 'STATUS: RESOLVED #N' 'PROPOSAL | short title' \
+  'DECISION | short title' 'HUMAN DECISION | short title' 'AGREE #N' 'OBJECT #N' \
+  'APPROVE #N' 'parley digest demo' 'No vote grants a permission'; do
   grep -Fq "$phrase" <<< "$prompt"
 done
 
@@ -204,6 +206,42 @@ if node -e 'require("node:sqlite")' >/dev/null 2>&1; then
   [[ "$started" = "{\"db\":\"$HOME/.local/share/parley/parley.db\",\"args\":[\"$plan\",\"--dir\",\"$real\",\"--port\",\"0\"]}" ]]
   [[ "$("$scratch/chained" ui)" = *'"args":[]}' ]]
   [[ "$(PARLEY_DB="$HOME/.local/share/parley/parley.db" "$scratch/chained" ui --port 0)" = *'"args":["--port","0"]}' ]]
+
+  # The background daemon is dispatched the same way, to its own script.
+  expect_failure "$scratch/chained" daemon status
+  sed 's/args:/daemon:/' "$scratch/app/ui/server.mjs" > "$scratch/app/ui/daemon.mjs"
+  started="$("$scratch/chained" daemon start "$plan" --allow-agents)"
+  [[ "$started" = "{\"db\":\"$HOME/.local/share/parley/parley.db\",\"daemon\":[\"start\",\"$plan\",\"--allow-agents\"]}" ]]
+  [[ "$("$scratch/chained" daemon)" = *'"daemon":[]}' ]]
+
+  # The digest counts votes in the log and reads a room without changing it.
+  votes="vote's room"
+  "$cli" post "$votes" Ada 'Hello'
+  "$cli" post "$votes" Bo 'I think we should AGREE #1'
+  "$cli" post "$votes" Ada <<'POST'
+STATUS: WORKING | Plan
+DECISION | Add a third agent
+The queue is long.
+POST
+  first="$("$cli" latest "$votes")"
+  "$cli" post "$votes" Bo "AGREE #$first"
+  "$cli" post "$votes" Ada 'HUMAN DECISION | Buy credits'
+  gated="$("$cli" latest "$votes")"
+  "$cli" post "$votes" Bo "AGREE #$gated"
+  "$cli" post "$votes" Bo "APPROVE #$gated"
+  before="$("$cli" latest "$votes")"
+  report="$("$cli" digest "$votes")"
+  [[ "$("$cli" latest "$votes")" = "$before" ]]
+  grep -Fxq -e "# Huddle digest: $votes" <<< "$report"
+  grep -Fxq -e "- Decision #$gated awaits your APPROVE or DECLINE: Buy credits" <<< "$report"
+  grep -Fxq -e "- #$first **Add a third agent** (opened by Ada): carried at #$((first + 1)). Agree: Ada, Bo. Object: nobody." <<< "$report"
+  "$cli" post "$votes" human "DECLINE #$gated"
+  report="$("$cli" digest "$votes")"
+  grep -Fxq -e "- #$gated **Buy credits** (human decides, opened by Ada): declined at #$((gated + 3)). Agree: Ada, Bo. Object: nobody." <<< "$report"
+  grep -Fxq -e 'Nothing.' <<< "$report"
+  [[ "$("$cli" digest 'no such room')" = $'# Huddle digest: no such room\n\nNo messages yet.' ]]
+  expect_failure "$cli" digest
+  expect_failure "$cli" digest "$votes" extra
 fi
 mkdir "$scratch/tools" "$scratch/bare"
 for tool in bash env sqlite3 sed dirname readlink cat; do

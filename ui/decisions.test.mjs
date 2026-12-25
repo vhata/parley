@@ -1,0 +1,147 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { digest, markdown, markerOf, needed } from './decisions.mjs'
+
+// Builds a log from [sender, body] pairs, numbering messages from 1.
+const log = (...rows) => rows.map(([sender, body], index) =>
+  ({ id: index + 1, sender, body, ts: `2026-01-01 00:00:${String(index).padStart(2, '0')}` }))
+const hello = name => [name, 'Hello']
+
+test('a marker counts on line one or directly after a status, never deeper', () => {
+  assert.deepEqual(markerOf('DECISION | Add a third agent\nBecause'), { kind: 'DECISION', title: 'Add a third agent' })
+  assert.deepEqual(markerOf('STATUS: WORKING | Plan\nHUMAN DECISION | Buy credits'), { kind: 'HUMAN DECISION', title: 'Buy credits' })
+  assert.deepEqual(markerOf('AGREE #12, with one caveat'), { kind: 'AGREE', ref: 12 })
+  assert.deepEqual(markerOf('PROPOSAL'), { kind: 'PROPOSAL', title: '' })
+  for (const body of ['I think\nAGREE #12', 'STATUS: WORKING | x\n\nAGREE #12', 'Reply AGREE #12 to vote',
+    'AGREE 12', 'AGREE #', 'agree #12', 'DECISION: pivot', 'STATUS: WORKING | AGREE #12'])
+    assert.equal(markerOf(body), undefined, body)
+})
+
+test('both of two agree, a majority of more, and one agent alone settles nothing', () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(needed), [2, 2, 2, 3, 3, 4])
+
+  const alone = digest(log(hello('A'), ['A', 'DECISION | Pivot']))
+  assert.equal(alone.decisions[0].state, 'open')
+
+  const pair = log(hello('A'), hello('B'), ['A', 'DECISION | Pivot'])
+  assert.equal(digest(pair).decisions[0].state, 'open')
+  assert.deepEqual(digest(pair).decisions[0].owed, ['B'])
+  assert.equal(digest([...pair, ...log(['B', 'AGREE #3'])]).decisions[0].state, 'carried')
+  assert.equal(digest([...pair, ...log(['B', 'OBJECT #3\nToo early'])]).decisions[0].state, 'rejected')
+
+  const three = log(hello('A'), hello('B'), hello('C'), ['A', 'DECISION | Pivot'], ['B', 'OBJECT #4'])
+  assert.equal(digest(three).decisions[0].state, 'open')
+  const carried = digest([...three, { id: 6, sender: 'C', body: 'AGREE #4', ts: 't' }]).decisions[0]
+  assert.equal(carried.state, 'carried')
+  assert.deepEqual([carried.agree, carried.object, carried.settled.id], [['A', 'C'], ['B'], 6])
+
+  const tie = digest(log(hello('A'), hello('B'), hello('C'), hello('D'),
+    ['A', 'DECISION | Pivot'], ['B', 'AGREE #5'], ['C', 'OBJECT #5'], ['D', 'OBJECT #5'])).decisions[0]
+  assert.equal(tie.state, 'rejected')
+})
+
+test('a settled decision ignores late votes and late joiners, and an open one counts them', () => {
+  const carried = digest(log(hello('A'), hello('B'), ['A', 'DECISION | Pivot'], ['B', 'AGREE #3'],
+    hello('C'), hello('D'), ['B', 'OBJECT #3'], ['C', 'OBJECT #3'], ['D', 'OBJECT #3'])).decisions[0]
+  assert.deepEqual([carried.state, carried.settled.id, carried.object], ['carried', 4, []])
+
+  // The lone opener is joined by two more, so two of three are now needed.
+  const grown = digest(log(hello('A'), ['A', 'DECISION | Pivot'], hello('B'), hello('C'))).decisions[0]
+  assert.deepEqual([grown.state, grown.needed, grown.owed], ['open', 2, ['B', 'C']])
+
+  const changed = digest(log(hello('A'), hello('B'), hello('C'),
+    ['A', 'DECISION | Pivot'], ['B', 'OBJECT #4'], ['B', 'AGREE #4'])).decisions[0]
+  assert.equal(changed.state, 'carried')
+  const withdrawn = digest(log(hello('A'), hello('B'), hello('C'),
+    ['A', 'DECISION | Pivot'], ['A', 'OBJECT #4'], ['B', 'AGREE #4'])).decisions[0]
+  assert.deepEqual([withdrawn.state, withdrawn.agree, withdrawn.object], ['open', ['B'], ['A']])
+})
+
+test('only the human settles a gated decision, and the human can settle any', () => {
+  const start = log(hello('A'), hello('B'), ['A', 'HUMAN DECISION | Buy credits'], ['B', 'AGREE #3'])
+  const waiting = digest(start)
+  assert.equal(waiting.decisions[0].state, 'awaiting human')
+  assert.equal(digest([...start, { id: 5, sender: 'B', body: 'APPROVE #3', ts: 't' }]).decisions[0].state, 'awaiting human')
+  assert.equal(digest([...start, { id: 5, sender: 'human', body: 'APPROVE #3', ts: 't' }]).decisions[0].state, 'approved')
+  const declined = digest([...start, { id: 5, sender: 'human', body: 'DECLINE #3\nNot this month', ts: 't' },
+    { id: 6, sender: 'human', body: 'APPROVE #3', ts: 't' }]).decisions[0]
+  assert.deepEqual([declined.state, declined.settled.id], ['declined', 5])
+
+  // The human may overrule a vote, and votes from the human or @parley count for nothing.
+  const overruled = digest(log(hello('A'), hello('B'), ['A', 'DECISION | Pivot'], ['B', 'AGREE #3'], ['human', 'DECLINE #3']))
+  assert.equal(overruled.decisions[0].state, 'declined')
+  const strangers = digest(log(hello('A'), hello('B'), ['A', 'DECISION | Pivot'], ['human', 'AGREE #3'], ['@parley', 'AGREE #3']))
+  assert.equal(strangers.decisions[0].state, 'open')
+  assert.equal(digest(log(['human', 'DECISION | Mine'], ['@parley', 'DECISION | Ours'])).decisions.length, 0)
+})
+
+test('a proposal needs every agent, lapses with a new proposal or mission, and keeps the roster', () => {
+  const start = log(hello('A'), hello('B'), ['A', 'STATUS: REVIEWING | Result\nPROPOSAL | Ship it'], ['B', 'CONCERNS #3'])
+  let [proposal] = digest(start).proposals
+  assert.deepEqual([proposal.agreed, proposal.concerns, proposal.owed], [false, ['B'], ['A']])
+
+  const more = [...start, { id: 5, sender: 'B', body: 'SATISFIED #3', ts: 't' }]
+  assert.deepEqual(digest(more).proposals[0].owed, ['A'], 'the proposer owes a verdict too')
+  const done = digest([...more, { id: 6, sender: 'A', body: 'Notes first\nSATISFIED #3', ts: 't' },
+    { id: 7, sender: 'A', body: 'SATISFIED #3', ts: 't' }])
+  assert.equal(done.proposals[0].agreed, true)
+  assert.deepEqual(done.milestones.filter(m => m.kind === 'agreed').map(m => m.id), [7])
+
+  // A late joiner owes a verdict, so agreement is withdrawn until it arrives.
+  const late = digest([...more, { id: 6, sender: 'A', body: 'SATISFIED #3', ts: 't' }, { id: 7, sender: 'C', body: 'Hello', ts: 't' }])
+  assert.deepEqual([late.proposals[0].agreed, late.proposals[0].owed], [false, ['C']])
+
+  const replaced = digest([...more, { id: 6, sender: 'B', body: 'PROPOSAL | Ship it, fixed', ts: 't' },
+    { id: 7, sender: 'A', body: 'SATISFIED #3', ts: 't' }])
+  assert.deepEqual(replaced.proposals.map(p => [p.id, p.superseded, p.agreed]), [[3, true, false], [6, false, false]])
+
+  const reset = digest([...more, { id: 6, sender: '@parley', body: 'MISSION by human\nNew goal', ts: 't' }])
+  assert.deepEqual([reset.proposals[0].superseded, reset.agents, reset.mission.text], [true, ['A', 'B'], 'New goal'])
+  assert.equal(digest(log(['human', 'PROPOSAL | Mine'])).proposals.length, 0)
+})
+
+test('milestones are the few events worth catching up on, each tied to its message', () => {
+  const data = digest(log(
+    ['@parley', 'MISSION by human\nShip\nthe map'],
+    ['@parley', 'AGENT STARTED claude\npid 42'],
+    ['A', 'STATUS: WORKING | Map'],
+    ['human', 'Looks good'],
+    ['B', 'STATUS: NEEDS HUMAN | Which colour?'],
+    ['B', 'STATUS: NEEDS HUMAN | Which colour?\nStill waiting'],
+    ['A', 'DECISION | Add a third agent'],
+    ['B', 'AGREE #7'],
+    ['A', 'HUMAN DECISION | Buy credits'],
+    ['B', 'AGREE #9'],
+    ['human', 'APPROVE #9'],
+    ['A', 'PROPOSAL | Map shipped'],
+    ['B', 'STATUS: REVIEWING | Map\nSATISFIED #12'],
+    ['A', 'SATISFIED #12'],
+    ['@parley', 'ROOM CLOSED']
+  ))
+  assert.deepEqual(data.milestones.map(m => [m.id, m.kind, m.ref]), [
+    [1, 'mission', undefined], [2, 'event', undefined], [3, 'joined', undefined], [5, 'joined', undefined],
+    [5, 'needs human', undefined], [7, 'decision', 7], [8, 'carried', 7], [9, 'decision', 9],
+    [10, 'awaiting human', 9], [11, 'approved', 9], [12, 'proposal', 12], [14, 'agreed', 12], [15, 'closed', undefined]
+  ])
+  assert.deepEqual(data.waiting, [], 'a later status replaces a request for help')
+  assert.equal(data.milestones[1].text, 'AGENT STARTED claude')
+
+  const text = markdown('release\nnotes', data)
+  for (const line of [
+    '# Huddle digest: release notes',
+    'Through message #15 at 2026-01-01 00:00:14 UTC. Agents: A, B.',
+    'Mission (#1, by human): Ship the map',
+    '- #7 **Add a third agent** (opened by A): carried at #8. Agree: A, B. Object: nobody.',
+    '- #9 **Buy credits** (human decides, opened by A): approved at #11. Agree: A, B. Object: nobody.',
+    '- #12 **Map shipped** (by A): agreed by everyone. Satisfied: A, B.',
+    '- 2026-01-01 00:00:01 #2 AGENT STARTED claude',
+    '- 2026-01-01 00:00:04 #5 B needs the human: Which colour?'
+  ]) assert.ok(text.split('\n').includes(line), line)
+  assert.match(text, /## Needs you\n\nNothing\.\n/)
+
+  const open = markdown('r', digest(log(hello('A'), hello('B'), ['A', 'HUMAN DECISION | Buy credits'],
+    ['B', 'AGREE #3'], ['B', 'STATUS: NEEDS HUMAN | Token expired'], ['A', 'DECISION | Pivot'])))
+  assert.match(open, /## Needs you\n\n- Decision #3 awaits your APPROVE or DECLINE: Buy credits\n- B asked at #5: Token expired\n/)
+  assert.match(open, /- #6 \*\*Pivot\*\* \(opened by A\): open, 1 of 2 needed, waiting on B\. Agree: A\. Object: nobody\./)
+  assert.equal(markdown('empty', digest([])), '# Huddle digest: empty\n\nNo messages yet.\n')
+})
