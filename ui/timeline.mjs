@@ -1,4 +1,4 @@
-import { avatarOf, guestOf, people, missionOf, renameOf, replyOf, statusOf } from './view.js'
+import { avatarOf, guestOf, roleHistory, missionOf, renameOf, replyOf, statusOf } from './view.js'
 import { markerOf } from './decisions.mjs'
 
 const reports = { WORKING: 'work', REVIEWING: 'review', 'NEEDS HUMAN': 'help', RESOLVED: 'resolved' }
@@ -51,24 +51,21 @@ function evidenceOf(body) {
 }
 
 // A marker describes what the sender reported. Only the digest tallies it.
-// A person's markers are plain text, except that anyone whose access is
-// current approves or declines.
-function actionOf(mark, person, current, targets) {
+// The only markers people can use are owner approvals and declines.
+function actionOf(mark, role, targets) {
   if (!mark) return
   const { kind, ref, title } = mark
-  const human = person
-  if (person && !current) return
-  if (!human) {
+  if (!role) {
     if (kind === 'PROPOSAL') return { kind: 'proposal', title: title || kind }
     if (kind === 'DECISION' || kind === 'HUMAN DECISION') return { kind: 'decision', title: title || kind }
   }
   const target = targets.get(ref)
   const action = kind + ' #' + ref
   if (target === 'decision') {
-    if (human && ['APPROVE', 'DECLINE'].includes(kind)) return { kind: 'approval', title: action, ref }
-    if (!human && ['AGREE', 'OBJECT'].includes(kind)) return { kind: 'vote', title: action, ref }
+    if (role === 'owner' && ['APPROVE', 'DECLINE'].includes(kind)) return { kind: 'approval', title: action, ref }
+    if (!role && ['AGREE', 'OBJECT'].includes(kind)) return { kind: 'vote', title: action, ref }
   }
-  if (!human && target === 'proposal' && ['SATISFIED', 'CONCERNS'].includes(kind))
+  if (!role && target === 'proposal' && ['SATISFIED', 'CONCERNS'].includes(kind))
     return { kind: 'verdict', title: action, ref }
 }
 
@@ -89,17 +86,14 @@ function reportOf(body, targets) {
 // One moment per source message in log order. IDs may skip, timestamps may
 // tie and stretches without posts say nothing about who was working.
 export function timeline(messages) {
-  const byId = new Map(), targets = new Map(), guests = new Set(), current = new Set(['human'])
-  // An invitation anywhere in the log decides how the host is named in it.
-  const shared = people(messages).size > 1
+  const byId = new Map(), targets = new Map()
+  const history = roleHistory(messages)
+  const shared = history.roles.size > 1
   return messages.map(message => {
     const { id, ts, sender, body } = message
     if (sender === '@parley') {
       const mission = missionOf(message)
       const guest = guestOf(message)
-      if (guest && !guest.removed) guests.add(guest.handle)
-      if (guest?.removed) current.delete(guest.handle)
-      else if (guest) current.add(guest.handle)
       const title = mission ? mission.by + ' · ' + first(mission.text)
         : renameOf(message, shared)?.text ?? guest?.text ?? avatarOf(message, shared)?.text ?? first(body)
       return { id, ts, sender, kind: mission ? 'mission' : 'event', title: short(title), evidence: [] }
@@ -109,11 +103,12 @@ export function timeline(messages) {
     const text = reply?.body ?? body
     const evidence = evidenceOf(text)
     const handoff = evidence.find(e => e.label === 'Handoff')
-    const person = sender === 'human' || guests.has(sender)
-    const action = actionOf(marker, person, current.has(sender), targets) ?? (person ? undefined : reportOf(body, targets))
+    const role = history.byId.get(id)
+    const action = actionOf(marker, role, targets) ?? (role ? undefined : reportOf(body, targets))
     const kind = action?.kind ?? (handoff ? 'handoff' : 'message')
     const title = action?.title ?? handoff?.value ?? (first(text) || first(body))
     const entry = { id, ts, sender, kind, title: short(title), evidence }
+    if (role) entry.role = role
     if (action?.ref || reply) entry.ref = action?.ref ?? reply.parent.id
     if (kind === 'decision' || kind === 'proposal') targets.set(id, kind)
     byId.set(id, message)

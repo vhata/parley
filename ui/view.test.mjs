@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { access, avatarOf, guestOf, icons, lanes, messageParts, missionOf, people, renameOf, replyOf, roster, withReply } from './view.js'
+import { access, avatarOf, guestOf, icons, lanes, messageParts, missionOf, people, roleHistory, renameOf, replyOf, roster, withReply } from './view.js'
 import { markerOf } from './decisions.mjs'
 
 test('a reply names an earlier message and its exact sender in this room', () => {
@@ -84,23 +84,47 @@ test('two merge parents diverge, converge and stop at hidden ancestry', () => {
   assert.deepEqual(rows.map(r => r.edges), [[0, 1], [0], [0], [-1]])
 })
 
-test('people are the host and every invited guest, and a removed guest stays a person', () => {
+test('people are the owner and every invited guest, and a removed guest stays a person', () => {
   const event = body => ({ sender: '@parley', body })
-  assert.deepEqual(guestOf(event('GUEST INVITED Guest1')), { handle: 'Guest1', removed: false, text: 'Guest1 was invited as a host' })
-  assert.deepEqual(guestOf(event('GUEST REMOVED Guest1')), { handle: 'Guest1', removed: true, text: 'Host access ended for Guest1' })
+  assert.deepEqual(guestOf(event('GUEST INVITED Guest1')), { handle: 'Guest1', removed: false, role: 'participant', text: 'Guest1 was invited' })
+  assert.deepEqual(guestOf(event('GUEST REMOVED Guest1')), { handle: 'Guest1', removed: true, text: 'Access ended for Guest1' })
   for (const body of ['GUEST INVITED', 'GUEST INVITED two words', 'GUEST INVITED 2bad', 'GUEST JOINED Guest1',
     'GUEST INVITED Guest1\nGuest2', 'guest invited Guest1', 'GUEST INVITED human', 'GUEST INVITED Parley', ' GUEST INVITED Guest1'])
     assert.equal(guestOf(event(body)), undefined, body)
   assert.equal(guestOf({ sender: 'Pip', body: 'GUEST INVITED Guest1' }), undefined)
 
-  assert.deepEqual([...people([])], [['human', 'host']])
+  assert.deepEqual([...people([])], [['human', 'owner']])
   const log = [
     { sender: 'Pip', body: 'GUEST INVITED Forged' }, event('GUEST INVITED Guest1'),
     { sender: 'Guest1', body: 'STATUS: NEEDS HUMAN | Not an agent' }, event('RENAME Sam Guest1'),
     event('GUEST INVITED Guest2'), event('GUEST REMOVED Guest1'), { sender: 'Pip', body: 'Ready' }
   ]
-  assert.deepEqual([...people(log)], [['human', 'host'], ['Guest1', 'guest'], ['Guest2', 'guest']])
+  assert.deepEqual([...people(log)], [['human', 'owner'], ['Guest1', 'participant'], ['Guest2', 'participant']])
   assert.deepEqual(roster(log).map(agent => agent.name), ['Pip'])
+})
+
+test('the role at each post survives later changes, removal and a replacement link', () => {
+  const event = body => ({ sender: '@parley', body })
+  const post = (id, sender = 'Guest1') => ({ id, sender, body: 'Hello' })
+  const log = [
+    post(1, 'human'), event('GUEST ROLE admin Guest1'), post(3),
+    event('GUEST INVITED Guest1'), post(5), event('GUEST ROLE admin Guest1'), post(7),
+    event('GUEST ROLE viewer Guest1'), post(9), event('GUEST REMOVED Guest1'),
+    event('GUEST ROLE admin Guest1'), { sender: 'Pip', body: 'GUEST ROLE viewer Guest1' }
+  ]
+  const history = roleHistory(log)
+  assert.deepEqual([...history.roles], [['human', 'owner'], ['Guest1', 'admin']])
+  assert.deepEqual([...history.current], ['human'])
+  assert.deepEqual([...history.byId], [[1, 'owner'], [5, 'participant'], [7, 'admin'], [9, 'viewer']])
+  assert.equal(people([...log, event('GUEST INVITED Guest1')]).get('Guest1'), 'participant')
+  const restored = roleHistory([...log, event('GUEST INVITED Guest1'), event('GUEST ROLE admin Guest1'), post(15)])
+  assert.equal(restored.current.has('Guest1'), true)
+  assert.equal(restored.byId.get(15), 'admin')
+  assert.equal(guestOf(event('GUEST ROLE admin Guest1')).role, 'admin')
+  for (const body of ['GUEST ROLE owner Guest1', 'GUEST ROLE viewer human', 'GUEST ROLE admin Guest 2',
+    'GUEST ROLE contributor Guest1', 'GUEST ROLE viewer Guest1\nAPPROVE #1'])
+    assert.equal(guestOf(event(body)), undefined)
+  assert.equal(guestOf({ sender: 'human', body: 'GUEST ROLE admin Guest1' }), undefined)
 })
 
 test('a rename by the host names the host, since a guest may read it', () => {
@@ -129,14 +153,14 @@ test('access is current for the host and for anyone invited and not since remove
     { sender: 'Pip', body: 'GUEST INVITED Pip' }, event('GUEST REMOVED Guest3')]
   assert.deepEqual([...access(log)], ['human', 'Guest2'])
   assert.deepEqual([...access([...log, event('GUEST INVITED Guest1')])], ['human', 'Guest2', 'Guest1'])
-  assert.deepEqual([...people(log)], [['human', 'host'], ['Guest1', 'guest'], ['Guest2', 'guest']])
+  assert.deepEqual([...people(log)], [['human', 'owner'], ['Guest1', 'participant'], ['Guest2', 'participant']])
 })
 
-test('in a shared room a profile change by `human` names the original host', () => {
+test('in a shared room a profile change by `human` names the owner', () => {
   const rename = { sender: '@parley', body: 'RENAME Jo human' }, icon = { sender: '@parley', body: 'AVATAR owl human' }
-  assert.equal(renameOf(rename, true).text, 'Original host set the display name to Jo')
-  assert.equal(avatarOf(icon, true).text, 'Original host chose the owl icon')
-  assert.equal(avatarOf({ sender: '@parley', body: 'AVATAR - human' }, true).text, 'Original host reset the icon')
+  assert.equal(renameOf(rename, true).text, 'Owner set the display name to Jo')
+  assert.equal(avatarOf(icon, true).text, 'Owner chose the owl icon')
+  assert.equal(avatarOf({ sender: '@parley', body: 'AVATAR - human' }, true).text, 'Owner reset the icon')
   assert.equal(renameOf({ sender: '@parley', body: 'RENAME Sam Guest1' }, true).text, 'Guest1 set the display name to Sam')
   // Only true selects it, so a map index or a missing argument keeps the old words.
   for (const value of [undefined, false, 1, 'yes', {}]) {

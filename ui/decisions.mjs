@@ -1,6 +1,6 @@
 // Reads decisions, proposals and milestones out of a room's messages. Pure,
 // so the browser and the command line derive the same answer from one log.
-import { avatarOf, guestOf, missionOf, people as roles, renameOf, statusOf } from './view.js'
+import { avatarOf, guestOf, missionOf, roleHistory, renameOf, statusOf } from './view.js'
 
 // A marker counts on the first line, or on the second directly after a
 // status line, so a quoted example lower in a message is never a vote.
@@ -27,12 +27,11 @@ export function digest(messages) {
   // Lookups and running counts keep a replay linear in the messages, apart
   // from the lists of names, however many handles and decisions a room has.
   const joined = new Set(), reports = new Map()
-  // People in order of arrival. A guest is one from the invitation onward.
-  const people = ['human'], guests = new Set(), admitted = new Set(['human'])
+  const { roles, current: admitted, byId } = roleHistory(messages)
+  const people = [...roles.keys()]
   const decisionAt = new Map(), proposalAt = new Map(), open = new Set(), awaiting = new Set()
   let mission, last, current, state = 'open'
-  // An invitation anywhere in the log decides how the host is named in it.
-  const shared = roles(messages).size > 1
+  const shared = people.length > 1
   const note = (message, kind, who, text, ref) =>
     milestones.push({ id: message.id, ts: message.ts, kind, who, text, ref })
 
@@ -91,13 +90,6 @@ export function digest(messages) {
         for (const decision of pending || []) finish(decision, 'lapsed', message)
       } else {
         const guest = guestOf(message)
-        if (guest && !guest.removed && !guests.has(guest.handle)) {
-          guests.add(guest.handle)
-          people.push(guest.handle)
-        }
-        // Access ends with a removal and resumes with the next invitation.
-        if (guest?.removed) admitted.delete(guest.handle)
-        else if (guest) admitted.add(guest.handle)
         state = { 'ROOM CLOSED': 'closed', 'ROOM ARCHIVED': 'archived', 'ROOM REOPENED': 'open' }[body] ?? state
         note(message, /^ROOM (CLOSED|ARCHIVED)$/.test(body) ? 'closed' : 'event', '@parley',
           renameOf(message, shared)?.text ?? guest?.text ?? avatarOf(message, shared)?.text ?? firstLine(body))
@@ -105,15 +97,15 @@ export function digest(messages) {
       continue
     }
     const mark = markerOf(body)
-    // A person is never an agent: no vote, verdict, proposal, decision or
-    // request for help of theirs is counted. Any person whose access is
-    // current settles a decision, whatever the agents voted.
-    if (sender === 'human' || guests.has(sender)) {
+    // Only the owner settles a decision. Other people's comments never
+    // become agent votes, verdicts, proposals or owner approvals.
+    const role = byId.get(message.id)
+    if (role) {
       if (sender !== 'human' && !joined.has(sender)) {
         joined.add(sender)
-        note(message, 'guest joined', sender, '')
+        note(message, 'guest joined', sender, role)
       }
-      const decision = mark && admitted.has(sender) && decisionAt.get(mark.ref)
+      const decision = mark && role === 'owner' && decisionAt.get(mark.ref)
       if (!decision || !['APPROVE', 'DECLINE'].includes(mark.kind)) continue
       if (['approved', 'declined', 'lapsed'].includes(decision.state)) continue
       finish(decision, mark.kind === 'APPROVE' ? 'approved' : 'declined', message, sender)
@@ -193,7 +185,7 @@ export function digest(messages) {
   for (const decision of decisions) decision.stalled = decision.state === 'open' && !decision.owed.length
   const waiting = agents.filter(name => reports.get(name)?.label === 'NEEDS HUMAN')
     .map(name => ({ agent: name, ...reports.get(name) }))
-  // What a person can settle with one click. A closed room takes no posts,
+  // What the owner can settle with one click. A closed room takes no posts,
   // so nothing in it is actionable. The server checks a click against this
   // same list, so the buttons and the endpoint cannot disagree.
   const pending = state !== 'open' ? [] : decisions.filter(d => d.state === 'awaiting human' || d.stalled)
@@ -205,7 +197,7 @@ export function digest(messages) {
   // Requests that need words instead of a click: each agent's standing
   // NEEDS HUMAN report. Free text is never read as a question.
   const asks = waiting.map(w => ({ id: w.id, author: w.agent, title: w.detail }))
-  const result = { mission, last, state, agents, people, access: people.filter(name => admitted.has(name)), waiting, pending, asks, decisions, proposals, milestones }
+  const result = { mission, last, state, agents, people, roles, access: people.filter(name => admitted.has(name)), waiting, pending, asks, decisions, proposals, milestones }
   result.summary = summarize(result, reports, current, shared)
   return result
 }
@@ -233,7 +225,7 @@ const several = (list, most = 24) => list.length > 3 ? `${list.length} agents` :
 // name and title, so it stays one short paragraph in a busy room. The text
 // is data: callers escape it for their output.
 function summarize(data, reports, current, shared) {
-  const out = [], who = shared ? 'a host' : 'you', whose = shared ? "a host's" : 'your'
+  const out = [], who = shared ? 'the owner' : 'you', whose = shared ? "the owner's" : 'your'
   if (!data.last) return out
   if (data.mission) out.push('Mission: ' + excerpt(data.mission.text, 140))
   else out.push('No mission is set.')
@@ -305,9 +297,9 @@ const oneLine = plain
 function decisionLine(d, shared) {
   const votes = `Agree: ${names(d.agree)}. Object: ${names(d.object)}.`
   const wait = d.stalled ? 'no other agent has joined to vote' : `waiting on ${names(d.owed)}`
-  const state = d.state === 'awaiting human' && shared ? 'awaiting a host' : d.state
+  const state = d.state === 'awaiting human' && shared ? 'awaiting the owner' : d.state
   const end = d.settled ? `${state} at #${d.settled.id}` : `open, ${d.agree.length} of ${d.needed} needed, ${wait}`
-  return `- #${d.id} **${oneLine(d.title) || 'Untitled'}** (${d.gated ? (shared ? 'hosts decide, ' : 'human decides, ') : ''}opened by ${plain(d.by)}): ${end}. ${votes}`
+  return `- #${d.id} **${oneLine(d.title) || 'Untitled'}** (${d.gated ? (shared ? 'owner decides, ' : 'human decides, ') : ''}opened by ${plain(d.by)}): ${end}. ${votes}`
 }
 
 function proposalLine(p) {
@@ -320,17 +312,17 @@ function proposalLine(p) {
 const wording = {
   mission: m => `Mission set by ${m.who}: ${m.text}`,
   joined: m => `${m.who} joined`,
-  'guest joined': m => `${m.who} joined as a host`,
+  'guest joined': m => `${m.who} joined as ${m.text === 'admin' ? 'an' : 'a'} ${m.text}`,
   event: m => m.text,
   closed: m => m.text,
-  'needs human': (m, host) => `${m.who} needs ${host ? 'a host' : 'the human'}: ${m.text || 'no detail given'}`,
+  'needs human': (m, shared) => `${m.who} needs ${shared ? 'the owner' : 'the human'}: ${m.text || 'no detail given'}`,
   decision: m => `${m.who} opened decision #${m.ref}: ${m.text}`,
   lapsed: m => `Decision #${m.ref} lapsed with the old mission: ${m.text}`,
   carried: m => `Decision #${m.ref} carried: ${m.text}`,
   rejected: m => `Decision #${m.ref} rejected: ${m.text}`,
-  'awaiting human': (m, host) => `Decision #${m.ref} has the agents' support and awaits ${host ? 'a host' : 'the human'}: ${m.text}`,
-  approved: (m, host) => `${host ? m.who : 'Human'} approved decision #${m.ref}: ${m.text}`,
-  declined: (m, host) => `${host ? m.who : 'Human'} declined decision #${m.ref}: ${m.text}`,
+  'awaiting human': (m, shared) => `Decision #${m.ref} has the agents' support and awaits ${shared ? 'the owner' : 'the human'}: ${m.text}`,
+  approved: (m, shared) => `${shared ? m.who : 'Human'} approved decision #${m.ref}: ${m.text}`,
+  declined: (m, shared) => `${shared ? m.who : 'Human'} declined decision #${m.ref}: ${m.text}`,
   proposal: m => `${m.who} proposed a result, #${m.ref}: ${m.text}`,
   agreed: m => `Everyone is satisfied with proposal #${m.ref}: ${m.text}`
 }
@@ -338,7 +330,7 @@ const wording = {
 // One plain-text sentence for a milestone. The caller escapes it for its
 // own output, as markdown() does below.
 // In a room with guests, pass `true` so the one who approves is called the
-// host: "the human" could be any of several people. Only `true` counts, so
+// owner: "the human" could be any of several people. Only `true` counts, so
 // the index that Array.map passes as a second argument changes nothing.
 export const describe = (milestone, shared) =>
   wording[milestone.kind](milestone, shared === true).replace(/\s+/g, ' ').trim()
@@ -350,7 +342,9 @@ export function markdown(room, data) {
   // Rooms without guests keep the text they always had. With guests, the
   // reader may be one, so nothing here says "you".
   const shared = data.people.length > 1
-  const people = shared ? ` People: ${names(data.people)}.` : ''
+  const admitted = new Set(data.access)
+  const person = name => `${plain(name)} (${data.roles.get(name)}${admitted.has(name) ? '' : ', access ended'})`
+  const people = shared ? ` People: ${data.people.map(person).join(', ')}.` : ''
   out.push(`Through message #${data.last.id} at ${plain(data.last.ts)} UTC. Agents: ${names(data.agents)}.${people}`, '')
   out.push(data.summary.map(plain).join(' '), '')
   if (data.mission) out.push(`Mission (#${data.mission.id}, by ${plain(data.mission.by)}): ${plain(data.mission.text)}`, '')
@@ -358,12 +352,12 @@ export function markdown(room, data) {
   const asks = [
     // The same list the buttons use, so a closed room asks for no answer.
     ...data.pending.filter(d => d.reason === 'awaiting human')
-      .map(d => `- Decision #${d.id} awaits ${shared ? "a host's" : 'your'} APPROVE or DECLINE: ${oneLine(d.title)}`),
+      .map(d => `- Decision #${d.id} awaits ${shared ? "the owner's" : 'your'} APPROVE or DECLINE: ${oneLine(d.title)}`),
     ...data.pending.filter(d => d.reason === 'stalled')
-      .map(d => `- Decision #${d.id} has no second agent to vote on it. ${shared ? 'A host' : 'You'} can settle it with APPROVE #${d.id} or DECLINE #${d.id}: ${oneLine(d.title)}`),
+      .map(d => `- Decision #${d.id} has no second agent to vote on it. ${shared ? 'The owner' : 'You'} can settle it with APPROVE #${d.id} or DECLINE #${d.id}: ${oneLine(d.title)}`),
     ...data.waiting.map(w => `- ${plain(w.agent)} asked at #${w.id}: ${plain(w.detail || 'no detail given')}`)
   ]
-  out.push(shared ? '## Needs a host' : '## Needs you', '', ...(asks.length ? asks : ['Nothing.']), '')
+  out.push(shared ? '## Needs the owner' : '## Needs you', '', ...(asks.length ? asks : ['Nothing.']), '')
   out.push('## Decisions', '', ...(data.decisions.length ? data.decisions.map(d => decisionLine(d, shared)) : ['None.']), '')
   out.push('## Proposals', '', ...(data.proposals.length ? data.proposals.map(proposalLine) : ['None.']), '')
   out.push('## Timeline', '', ...data.milestones.map(m => `- ${plain(m.ts)} #${m.id} ${plain(describe(m, shared))}`), '')
