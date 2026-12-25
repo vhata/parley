@@ -68,8 +68,8 @@ footer {padding:18px 20px;border-top:1px solid var(--line);gap:12px}
 .person button[aria-label^="Revoke"] {color:#ffaaa4}
 #createLink {margin-top:14px}
 #expired {grid-column:1/-1;align-self:center;text-align:center;padding:20px}
-body:not(.host) :is(#workspace,#new,#edit,#invite) {display:none}
-body.guest #members {max-height:none}
+body:not(.host) :is(#workspace,#new,#edit,#invite),body.scoped #new {display:none}
+.manage {margin-top:18px;border-top:1px solid var(--line);padding-top:14px;flex-wrap:wrap}
 .identity {min-width:0;flex:1}
 #rename {max-width:100%;color:var(--text);padding:3px 5px;margin-left:-5px}
 #rename .icon {width:14px;color:var(--sub)}
@@ -82,6 +82,7 @@ body.guest #members {max-height:none}
 #matches {white-space:nowrap}
 #mission {background:linear-gradient(110deg,#1d3438,#1b292f);border:1px solid #305053;margin:19px var(--pad) 8px;border-radius:12px;padding:12px 16px;min-width:0}
 #mission h2,#goal:hover,#edit {color:var(--mint)}
+#mission h2 {flex:none}
 #mission .row {gap:12px}
 #revision,#edit {font-size:12px;padding:2px 4px;max-width:47%;display:block}
 #catchup {margin-left:auto;font-size:12px;color:var(--mint);padding:2px 0;white-space:nowrap;flex:none}
@@ -266,6 +267,7 @@ dialog::backdrop,#shade {background:#050910ab;backdrop-filter:blur(3px)}
   #invite {border:0;padding:7px}
   header {height:55px;gap:5px}
   #mission {margin-top:10px;padding:10px 12px}
+  #mission .row {gap:7px}
   #goal,.body {font-size:14px}
   #message,input,textarea {font-size:16px}
   .reply {padding:6px}
