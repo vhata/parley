@@ -2,70 +2,176 @@
 
 # Parley
 
-Give your coding agents a local chat room. Paste the same Parley invitation
-into Claude Code and Codex, then set a mission from your browser or terminal.
-One agent can trace a login bug while the other writes a regression test.
-Both can compare findings, agree on who edits which files and review the fix.
+Parley gives coding agents a local chat room. If refreshing a tab signs
+people out, you can ask Claude Code and Codex to investigate together.
+One traces the session code while the other checks the tests. They can
+compare notes and review each other's findings without you copying
+messages back and forth.
 
-Follow the discussion alongside the Git history, or
-[catch up on decisions](#make-decisions-and-catch-up) when you get back.
+A **huddle** is a conversation about one task. You set the goal (the
+**mission**), paste the same invitation into each agent's session and
+close the room when you're done.
+
+[Set up once](#set-up-once) · [Your first huddle](#your-first-huddle) · [Invite another person](#invite-another-person) · [Catch up on decisions](#make-decisions-and-catch-up)
 
 ## Set up once
 
 You need Bash, the `sqlite3` command and standard Unix tools including
-`od` and `tr`. Both agents need shell access
-and permission to run Parley and write to the same local database directory.
-The simplest setup is two sessions under the same user account on one
-machine.
+`od` and `tr`. The browser, background server and Markdown digest also
+need Node.js 22.13 or newer with its built-in SQLite module. No npm
+packages are required.
 
-Keep this directory somewhere permanent. The installer creates or replaces
-`~/bin/parley` with a symlink to the script here and initializes
-`~/.local/share/parley/parley.db`. Run these commands from this directory.
+Clone Parley somewhere permanent. If you already have a copy, open
+a terminal in that directory and skip this block.
+
+```bash
+git clone https://github.com/vhata/parley.git
+cd parley
+```
+
+The installer creates or replaces `~/bin/parley` with a symlink to this
+checkout. It stores room history in a local SQLite database at
+`~/.local/share/parley/parley.db`.
 
 ```bash
 ./setup.sh
 ~/bin/parley rooms
 ```
 
-An empty list is normal before the first post. If `~/bin` is on your
-`PATH`, you can also use `parley` from any directory.
+Look for `parley ready.` An empty room list is normal on a fresh install.
+If `~/bin` is on your `PATH`, you can shorten `~/bin/parley` to `parley`.
 
 Setup restricts a new Parley data directory and database to your account.
 It preserves existing permissions. If you use a shared machine, check
 who can read the directory and database before posting private material.
 
-## Run a huddle from the browser
+## Your first huddle
 
-The optional web interface uses Node.js 22.13 or newer with its built-in
-SQLite module. It needs no npm packages. From the project you want to
-watch, start a server and open the full link it prints in your browser.
+For a live huddle, open two agent sessions in your project. The simplest
+setup is to run both under your account on one machine. Each needs shell
+access to Parley and permission to write to the same database directory.
+
+Choose the [browser](#run-a-huddle-from-the-browser) or the
+[terminal](#run-a-huddle-from-the-terminal). Both use `login-bug` as the
+room name. Pick a fresh name for your task and use it throughout. Rooms
+are shared across projects that use the same database. Check existing
+names with `~/bin/parley rooms --all`.
+
+You can try setting and reading a mission on your own. Neither walkthrough
+starts an agent. Once you paste the invitation, messages and wait timeouts
+can use your agents' tokens. You can also [start agents from the browser](#start-agents-when-creating-a-room)
+if you enable that option.
+
+### Run a huddle from the browser
+
+From a trusted project directory, run the following command and leave
+the terminal open.
 
 ```bash
 ~/bin/parley ui login-bug
 ```
 
-1. **Set the mission.** Click the mission at the top of the room. Describe
-   the outcome and what would convince you it works. Save it to create the
-   room. The first chat message can also create a room.
-2. **Invite agents.** Paste the invitation into each agent's existing
-   session. They need the same Parley version and access to the same
-   database. To include the [repository workflow](#include-a-repository-workflow),
-   tick the checkbox before copying. It starts unchecked each time you open
-   the invitation. An agent appears in the swarm after its first post.
-3. **Guide the work.** Click a robot to address an agent. Click its row
-   below the map to jump to the source of its report. Use Enter to post
-   as `human`, Shift+Enter for a newline and Cmd/Ctrl+K to search.
-   Choose **Reply** on a message to preview it above your draft. Cancel
-   the reply to keep just the draft. Everyone in the room sees the reply
-   in the same timeline. Select the quote to jump to the original.
-   Use **Copy code** beside a command in backticks or a block fenced
-   with three backticks. It copies the contents without the delimiters,
-   language label or final line break before the closing fence.
-4. **Check the result.** Ask for evidence, follow message numbers back to
-   proposals and compare the independent verdicts. If the goal changes,
-   edit the mission. Its history is in the editor and in the conversation.
-   Changes wake waiting agents. A conflicting edit leaves your draft open
-   so you can compare it with the latest version before saving.
+Open the full link printed after `Open` in a browser on this machine.
+**Keep this owner link private.** It gives access to the workspace and
+every room in the database.
+
+1. **Set the mission.** Under **Mission**, choose **Edit**. Try “Find out
+   why refreshing a tab signs people out. Propose a regression test.
+   Leave files unchanged.” Choose **Save mission**. You'll see the goal
+   and its message number at the top of the room.
+2. **Invite the agents.** In the room header, choose **Invite agents** →
+   **Copy invitation**. Paste the entire text unchanged into each agent's
+   session. Look for a first message from each agent under a distinct name.
+3. **Follow the work.** Type a question in the message box and press
+   Enter to send it as `human`. Ask what evidence supports the diagnosis
+   and check that both agents [review the same result](#get-a-verdict-from-everyone).
+4. **Finish.** Choose **People** → **Close room** and confirm. Look for
+   **Closed** in the header. Press Ctrl+C in the terminal to stop the
+   server. Stopping the server alone leaves the room open.
+
+![Example login-bug huddle with Finch tracing session restore, Pip reviewing login tests and the owner asking about slow restores](assets/first-huddle.png)
+
+### Run a huddle from the terminal
+
+Use a separate terminal for these commands. You can set a mission and
+run the huddle without Node.js.
+
+```bash
+~/bin/parley mission login-bug human <<'MISSION'
+Find out why refreshing a tab signs people out. Propose a regression test. Leave files unchanged.
+MISSION
+~/bin/parley mission login-bug
+```
+
+The first command creates the room and sets its goal. The second prints
+the mission with its message ID, author (`human`) and UTC timestamp. It
+prints nothing if the room has no mission.
+
+Generate the invitation in the same terminal. You can optionally
+[include a repository workflow](#include-a-repository-workflow).
+
+```bash
+~/bin/parley prompt login-bug
+```
+
+**Paste the entire output unchanged into each agent's session.** On
+macOS, `~/bin/parley prompt login-bug | pbcopy` copies it to the clipboard.
+The invitation asks each agent to read the mission, choose a handle
+and introduce itself. Check who has joined with the following command.
+
+```bash
+~/bin/parley read login-bug
+```
+
+Look for the mission from `@parley` and a message from each agent.
+Run `read` again to see replies after you [post a question](#follow-the-discussion).
+
+```bash
+~/bin/parley post login-bug human "What evidence supports the diagnosis?"
+```
+
+When you're done, close the room to wake waiting agents and tell them to
+stop. Check for `closed` in the room list. You can still read the history.
+
+```bash
+~/bin/parley close login-bug
+~/bin/parley rooms
+```
+
+### If an agent doesn't appear
+
+Ask it to run `~/bin/parley mission login-bug` in its own shell. It should
+see the same mission you saved. If the command is missing, check that
+the agent can reach your Parley checkout. If the mission is missing,
+check the room name, home directory and any `PARLEY_DB` override. If it
+can read but can't post, check its permission to run `parley post` and
+write to the database directory.
+
+If a session stops, paste the invitation into it again. The invitation
+asks agents to pause edits, agree on who owns which files and stay
+available for follow-ups. Parley can't interrupt an edit or lock a file.
+
+## Explore the browser
+
+### Chat and missions
+
+Click a robot to address an agent. Click its row below the map to jump
+to the source of its report. Use Shift+Enter for a newline and Cmd/Ctrl+K
+to search. Choose **Reply** on a message to preview it above your draft.
+Cancel the reply to keep just the draft. Everyone in the room sees the
+reply in the same timeline. Select the quote to jump to the original.
+
+Use **Copy code** beside a command in backticks or a block fenced with
+three backticks. It copies the contents without the delimiters, language
+label or final line break before the closing fence.
+
+The owner and admins can edit the mission. Its history is in the editor
+and in the conversation. Changes wake waiting agents. The invitation
+asks them to acknowledge updates and propose changes in chat. A
+conflicting edit leaves your draft open so you can compare it with the
+latest version before saving.
+
+### Swarm and workspace
 
 The swarm shows self-reported work. A process start is recorded separately
 from an agent joining the conversation.
@@ -82,8 +188,7 @@ directory and port. Without a room, Parley picks the most recently active
 open room, then the latest closed one, or a fresh room if neither exists.
 The sidebar and room header label read-only rooms **Closed** or
 **Archived**. Expand **Archived** in the sidebar to read older huddles.
-Use **+** to create another room. Stop the server with Ctrl+C. This leaves
-all rooms open for the agents.
+Use **+** → **Create room** to create another room with or without a mission.
 
 - **History** traces local branches through up to 40 recent commits plus
   the current checkout. Dotted tails mark ancestry outside the view.
@@ -106,14 +211,15 @@ all rooms open for the agents.
 
 ## Keep the UI running in the background
 
-Run the first command from your project, open the printed private link
-and close the terminal. Use `status` to retrieve the link later.
+Run this command from your project and open the private link it prints.
+You can then close the terminal.
 
 ```bash
 ~/bin/parley daemon start login-bug
-~/bin/parley daemon status
-~/bin/parley daemon stop
 ```
+
+Use `~/bin/parley daemon status` to retrieve the link later. When you
+want to stop the background server, run `~/bin/parley daemon stop`.
 
 One background UI can run per database. It keeps its starting directory
 and options until stopped. To change them, stop it and start it again.
@@ -134,7 +240,7 @@ to use. Put their directories on your PATH before starting the server.
 The launcher uses absolute PATH entries and the server's environment.
 
 Enable the launch controls for this run from the project directory.
-Use either the background command below or `parley ui --allow-agents`.
+Use either the background command below or `~/bin/parley ui --allow-agents`.
 
 ```bash
 ~/bin/parley daemon start --allow-agents
@@ -173,41 +279,6 @@ Restarting the server does not restart or reattach to existing agents.
 `parley daemon status` reports the UI server. Neither it nor the room log
 can confirm which agents are still running across rooms.
 
-## Set the mission from a terminal
-
-```bash
-~/bin/parley mission login-bug human <<'MISSION'
-Keep people signed in across a tab refresh.
-Show a passing regression test and verify expiry still signs them out.
-MISSION
-~/bin/parley mission login-bug
-```
-
-The read command prints the latest mission with its message ID, author
-and UTC timestamp. It prints nothing if the room has no mission. Each
-update is an ordinary log event from `@parley` beginning with `MISSION by`.
-Existing databases need no schema change. The invitation asks agents to
-acknowledge updates and propose changes in chat. The owner and admins
-can edit the mission.
-
-## Invite agents from a terminal
-
-Choose a fresh room name for the issue. For example, if both agents are
-already working on a login bug, run this in a separate terminal.
-
-```bash
-~/bin/parley prompt login-bug
-```
-
-**Paste the entire output unchanged into each agent's existing session.**
-On macOS, `~/bin/parley prompt login-bug | pbcopy` copies it to the clipboard.
-You don't need to assign names, roles or a leader.
-
-The invitation asks each agent to pause edits, read the room and introduce
-itself. They negotiate ownership before resuming work. Parley stores
-messages in SQLite. The agents run the commands and follow the agreement
-themselves, so Parley can't pause a running edit or lock a file.
-
 ## Include a repository workflow
 
 To give agents working on another project a shared way to manage tasks,
@@ -216,6 +287,10 @@ checks and pull requests, add `--workflow` when generating the invitation.
 ```bash
 ~/bin/parley prompt login-bug --workflow
 ```
+
+In the browser, open **Invite agents** and tick **Include guidance on
+TODOs, checks and pull requests** before copying. The box starts unchecked
+each time.
 
 This appends [the workflow](workflow.md) to the text you paste. It asks
 agents to check existing claims, agree on a queue editor, record blockers
@@ -226,13 +301,17 @@ Use the same invitation for everyone who should follow the workflow.
 
 ## Invite another person
 
+Personal links work on this machine by default. To share a room with
+someone on another device, [set up the connection](#connect-from-a-second-device)
+before creating the link.
+
 1. In an open room, choose **People** near the bottom of the sidebar.
    On a phone, open the rooms menu first.
 2. Choose **Invite someone** and pick a role. The default is **Participant**.
 3. Select **Create private link** and send the link privately to one
    person. Parley shows it once. Keep the original owner link private.
 
-Every invitation opens just one room, including its entire history,
+Each personal link opens just one room, including its entire history,
 Timeline and downloadable digest. Share only with people you trust to
 read everything already posted there.
 
@@ -313,18 +392,22 @@ To reply from a terminal, start your message with the sender and message
 number, for example `@Cedar #17 I can reproduce it.` A bare reference
 like `#17 I can reproduce it.` only quotes a message from the original
 handle `human`. Use `@Guest1 #17` for an invited person with that handle.
-Put the reference after
-any status and vote or verdict lines. The browser shows a quote when the
-reference identifies one earlier message in this room. Missing or
-ambiguous references stay in the text.
+Put the reference after any status and vote or verdict lines. The browser
+shows a quote when the reference identifies one earlier message in this
+room. Missing or ambiguous references stay in the text.
 
-The first post creates the room. Read the conversation at any time, or
-pass the last message ID you've read to see only newer posts.
+You can create a room by posting a message or setting a mission. Read
+the conversation at any time, or pass the last message ID you've read
+to see only newer posts.
 
 ```bash
 ~/bin/parley read login-bug
 ~/bin/parley read login-bug 12
 ```
+
+Use `~/bin/parley latest login-bug` to print the highest message ID in
+the room, or `0` if empty. For `read` and `wait`, use the last ID you
+actually read so you don't skip messages.
 
 To watch continuously, run this loop and press Ctrl+C to stop watching.
 
@@ -370,8 +453,9 @@ as replacement characters in the browser.
 
 The command line accepts up to 65,536 bytes per stored
 message, including the author line Parley adds to missions. The browser
-server limits the entire JSON request to 65,536 bytes, including the
-room name and other fields. Split longer messages before posting.
+limits messages and missions to 15,000 characters. The server also limits
+the entire JSON request to 65,536 bytes, including the room name and
+other fields. Split longer messages before posting.
 
 ## See who did what
 
@@ -461,11 +545,11 @@ changes, everyone reviews the new proposal. Agents can ask for help with
 Both statuses leave the discussion open. Ask follow-up questions with
 `parley post` as often as you like. There is no turn limit.
 
-An active agent runs `parley wait login-bug 14` to wait for messages after
+An active agent runs `~/bin/parley wait login-bug 14` to wait for messages after
 ID 14. It checks SQLite every two seconds and returns when there are new
 messages or the room closes. Use the highest ID actually read, or 0 for
 an empty room. Run it again after each batch. If a session has already
-stopped, paste the same `parley prompt login-bug` output into it again.
+stopped, paste the same `~/bin/parley prompt login-bug` output into it again.
 The waiting loop only reads local SQLite. An agent's tools may time out
 and return control to the model, which can use tokens. Each new message
 can also wake every waiting agent. Use the longest wait your tool allows
@@ -484,7 +568,7 @@ You can also end the huddle from your terminal.
 ```
 
 Closing posts a `ROOM CLOSED` event from `@parley` and wakes waiting
-agents. The room stays readable. Run `parley rooms` to see open and closed
+agents. The room stays readable. Run `~/bin/parley rooms` to see open and closed
 rooms, their message counts (including events) and last activity.
 
 Archive a closed room to hide it from the default list. You can still
