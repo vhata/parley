@@ -24,39 +24,51 @@ const firstLine = body => body.split('\n', 1)[0].trim()
 
 export function digest(messages) {
   const agents = [], decisions = [], proposals = [], milestones = []
-  const reports = new Map()
-  let mission, last
+  // Lookups and running counts keep a replay linear in the messages, apart
+  // from the lists of names, however many handles and decisions a room has.
+  const joined = new Set(), reports = new Map()
+  const decisionAt = new Map(), proposalAt = new Map(), open = new Set(), awaiting = new Set()
+  let mission, last, current
   const note = (message, kind, who, text, ref) =>
     milestones.push({ id: message.id, ts: message.ts, kind, who, text, ref })
 
+  // Every voter is an agent, so the counts always match these lists.
   const tally = (item, yes, no) => {
     item[yes] = agents.filter(name => item.votes.get(name) === yes)
     item[no] = agents.filter(name => item.votes.get(name) === no)
     item.owed = agents.filter(name => !item.votes.has(name))
   }
-
-  const settle = message => {
-    for (const decision of decisions) {
-      if (decision.state !== 'open') continue
+  const vote = (item, sender, choice) => {
+    const before = item.votes.get(sender)
+    if (before) item.count[before]--
+    item.count[choice]++
+    item.votes.set(sender, choice)
+  }
+  const finish = (decision, state, message, who) => {
+    if (decision.state === 'open') {
       tally(decision, 'agree', 'object')
       decision.needed = needed(agents.length)
-      const possible = agents.length - decision.object.length
-      if (decision.agree.length >= decision.needed)
-        decision.state = decision.gated ? 'awaiting human' : 'carried'
-      else if (agents.length > 1 && possible < decision.needed)
-        decision.state = 'rejected'
-      else continue
-      decision.settled = { id: message.id, ts: message.ts }
-      decision.owed = []
-      note(message, decision.state, decision.by, decision.title, decision.id)
     }
-    for (const proposal of proposals) {
-      if (proposal.superseded) continue
-      tally(proposal, 'satisfied', 'concerns')
-      const agreed = !proposal.owed.length && !proposal.concerns.length
-      if (agreed && !proposal.agreed) note(message, 'agreed', proposal.by, proposal.title, proposal.id)
-      proposal.agreed = agreed
-    }
+    open.delete(decision)
+    awaiting.delete(decision)
+    if (state === 'awaiting human') awaiting.add(decision)
+    decision.state = state
+    decision.settled = { id: message.id, ts: message.ts }
+    decision.owed = []
+    note(message, state, who ?? decision.by, decision.title, decision.id)
+  }
+  const settle = (decision, message) => {
+    if (decision.state !== 'open') return
+    const need = needed(agents.length)
+    if (decision.count.agree >= need) finish(decision, decision.gated ? 'awaiting human' : 'carried', message)
+    else if (agents.length > 1 && agents.length - decision.count.object < need) finish(decision, 'rejected', message)
+  }
+  // The result on the table stops collecting verdicts when it is replaced.
+  const supersede = () => {
+    if (!current) return
+    tally(current, 'satisfied', 'concerns')
+    current.superseded = true
+    current = undefined
   }
 
   for (const message of messages) {
@@ -69,16 +81,10 @@ export function digest(messages) {
         mission = next
         // A new mission asks for a new result, so earlier proposals lapse,
         // and so does any decision the old mission left unsettled.
-        for (const proposal of proposals) proposal.superseded = true
+        supersede()
         note(message, 'mission', next.by, next.text)
-        for (const decision of decisions) {
-          if (!['open', 'awaiting human'].includes(decision.state)) continue
-          tally(decision, 'agree', 'object')
-          decision.state = 'lapsed'
-          decision.settled = { id: message.id, ts: message.ts }
-          decision.owed = []
-          note(message, 'lapsed', decision.by, decision.title, decision.id)
-        }
+        const pending = decisions.length && [...open, ...awaiting].sort((a, b) => a.id - b.id)
+        for (const decision of pending || []) finish(decision, 'lapsed', message)
       } else {
         note(message, /^ROOM (CLOSED|ARCHIVED)$/.test(body) ? 'closed' : 'event', '@parley', firstLine(body))
       }
@@ -87,18 +93,20 @@ export function digest(messages) {
 
     const mark = markerOf(body)
     if (sender === 'human') {
-      const decision = mark && decisions.find(d => d.id === mark.ref)
+      const decision = mark && decisionAt.get(mark.ref)
       if (!decision || !['APPROVE', 'DECLINE'].includes(mark.kind)) continue
       if (['approved', 'declined', 'lapsed'].includes(decision.state)) continue
       // The human's word settles any decision, whatever the agents voted.
-      decision.state = mark.kind === 'APPROVE' ? 'approved' : 'declined'
-      decision.settled = { id: message.id, ts: message.ts }
-      decision.owed = []
-      note(message, decision.state, 'human', decision.title, decision.id)
+      finish(decision, mark.kind === 'APPROVE' ? 'approved' : 'declined', message, 'human')
       continue
     }
 
-    if (!agents.includes(sender)) {
+    // The proposal being replaced keeps the verdicts it had before this
+    // message, so its author's arrival is not counted against it.
+    if (mark?.kind === 'PROPOSAL') supersede()
+    const arrived = !joined.has(sender)
+    if (arrived) {
+      joined.add(sender)
       agents.push(sender)
       note(message, 'joined', sender, '')
     }
@@ -111,32 +119,56 @@ export function digest(messages) {
       reports.set(sender, { ...status, id: message.id, ts: message.ts })
     }
 
+    let touched
     if (mark?.kind === 'DECISION' || mark?.kind === 'HUMAN DECISION') {
-      decisions.push({
+      touched = {
         id: message.id, by: sender, title: mark.title, ts: message.ts,
         gated: mark.kind === 'HUMAN DECISION', state: 'open', settled: null,
         // Opening a decision is a vote for it until its author objects.
-        votes: new Map([[sender, 'agree']]), agree: [], object: [], owed: [], needed: 0
-      })
+        votes: new Map([[sender, 'agree']]), count: { agree: 1, object: 0 },
+        agree: [], object: [], owed: [], needed: 0
+      }
+      decisions.push(touched)
+      decisionAt.set(touched.id, touched)
+      open.add(touched)
       note(message, 'decision', sender, mark.title, message.id)
     } else if (mark?.kind === 'PROPOSAL') {
-      for (const proposal of proposals) proposal.superseded = true
-      proposals.push({
+      current = {
         id: message.id, by: sender, title: mark.title, ts: message.ts,
-        superseded: false, agreed: false, votes: new Map(), satisfied: [], concerns: [], owed: []
-      })
+        superseded: false, agreed: false, votes: new Map(), count: { satisfied: 0, concerns: 0 },
+        satisfied: [], concerns: [], owed: []
+      }
+      proposals.push(current)
+      proposalAt.set(current.id, current)
       note(message, 'proposal', sender, mark.title, message.id)
     } else if (mark?.kind === 'AGREE' || mark?.kind === 'OBJECT') {
-      const decision = decisions.find(d => d.id === mark.ref)
+      const decision = decisionAt.get(mark.ref)
       // A settled decision stays settled. Changing course takes a new one.
-      if (decision?.state === 'open') decision.votes.set(sender, mark.kind.toLowerCase())
+      if (decision?.state === 'open') vote(touched = decision, sender, mark.kind.toLowerCase())
     } else if (mark?.kind === 'SATISFIED' || mark?.kind === 'CONCERNS') {
-      proposals.find(p => p.id === mark.ref)?.votes.set(sender, mark.kind.toLowerCase())
+      const proposal = proposalAt.get(mark.ref)
+      if (proposal) vote(proposal, sender, mark.kind.toLowerCase())
     }
-    settle(message)
+    // A second agent is the only arrival that can settle a decision: it
+    // makes the first one's objection to its own decision final.
+    if (arrived && agents.length === 2) for (const decision of [...open]) settle(decision, message)
+    else if (touched) settle(touched, message)
+    if (current) {
+      const agreed = current.count.satisfied === agents.length
+      if (agreed && !current.agreed) note(message, 'agreed', current.by, current.title, current.id)
+      current.agreed = agreed
+    }
   }
 
-  for (const item of [...decisions, ...proposals]) delete item.votes
+  for (const decision of open) {
+    tally(decision, 'agree', 'object')
+    decision.needed = needed(agents.length)
+  }
+  if (current) tally(current, 'satisfied', 'concerns')
+  for (const item of [...decisions, ...proposals]) {
+    delete item.votes
+    delete item.count
+  }
   // With nobody left to ask, an open decision can only move if another
   // agent joins or the human settles it.
   for (const decision of decisions) decision.stalled = decision.state === 'open' && !decision.owed.length
@@ -145,10 +177,13 @@ export function digest(messages) {
   return { mission, last, agents, waiting, decisions, proposals, milestones }
 }
 
-// Room text is data. Escaped, it cannot become a heading, link, image or
-// HTML when the export is opened in a repository.
+// Room text is data. Escaped, it cannot become a heading, link, image,
+// list item, mention, formula or HTML when the export is opened in a
+// repository. That covers a bare address a renderer would link by itself.
 const plain = text => String(text).replace(/\s+/g, ' ').trim()
-  .replace(/&/g, '&amp;').replace(/[\\`*_[\]<>!|~#()]/g, '\\$&')
+  .replace(/&/g, '&amp;').replace(/[\\`*_[\]<>!|~#()@$]/g, '\\$&')
+  .replace(/:(?=\/\/)|(?<=\bwww)\.|(?<=\b(?:mailto|xmpp)):/gi, '\\$&')
+  .replace(/^[-+=]|(?<=^\d+)\./, '\\$&')
 const names = list => list.length ? list.map(plain).join(', ') : 'nobody'
 const oneLine = plain
 

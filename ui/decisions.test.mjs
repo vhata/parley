@@ -182,7 +182,7 @@ test('room text cannot become markup in the export', () => {
   assert.doesNotMatch(bare, /[<>`*_[\]!|~&]/)
   assert.doesNotMatch(bare, /^#/m)
   assert.equal(text.split('\n')[0], '# Huddle digest: \\# room \\<i\\>')
-  assert.match(text, /\\!\\\[pwn\\\]\\\(http:\/\/e\.example\/b\.png\\\) \\<iframe src=\/\/e\.example\\>/)
+  assert.match(text, /\\!\\\[pwn\\\]\\\(http\\:\/\/e\.example\/b\.png\\\) \\<iframe src=\/\/e\.example\\>/)
   assert.match(text, /&amp;lt;/)
   assert.equal(describe(data.milestones.at(-1)), 'B proposed a result, #5: [link](javascript:alert(1)) | table | ~~x~~ __y__')
 })
@@ -246,4 +246,26 @@ test('a decision nobody else can vote on is put in front of the human', () => {
   const joined = markdown('r', digest(log(hello('A'), ['A', 'DECISION | Pivot'], hello('B'))))
   assert.match(joined, /## Needs you\n\nNothing\./)
   assert.match(joined, /open, 1 of 2 needed, waiting on B\./)
+})
+
+test('addresses, mentions and list markers in room text stay plain text in the export', () => {
+  const title = 'See https://evil.example/a www.evil.example WWW.evil.example mailto:a@b.co @octocat $$x$$ 1:2 a.b'
+  const text = markdown('r', digest(log(['- [x] done', 'Hello'], ['1. one', 'Hello'], ['A', 'DECISION | ' + title])))
+  for (const bare of [/[^\\]:\/\//, /www\./i, /mailto:/, /[^\\]@/, /[^\\]\$/]) assert.doesNotMatch(text, bare)
+  assert.match(text, /See https\\:\/\/evil\.example\/a www\\\.evil\.example WWW\\\.evil\.example mailto\\:a\\@b\.co \\@octocat \\\$\\\$x\\\$\\\$ 1:2 a\.b/)
+  assert.match(text, /Agents: \\- \\\[x\\\] done, 1\\\. one, A\./)
+  assert.match(text, /#1 \\- \\\[x\\\] done joined$/m)
+})
+
+test('a room of many handles, decisions and proposals is replayed quickly', { timeout: 20000 }, () => {
+  const rows = []
+  for (let i = 0; i < 1000; i++) rows.push(['agent' + i, i % 2 ? 'PROPOSAL | p' + i : 'DECISION | d' + i])
+  for (let i = 0; i < 10000; i++) rows.push(['agent0', 'HUMAN DECISION | h' + i])
+  const started = Date.now()
+  const data = digest(log(...rows))
+  assert.equal(data.decisions.length, 10500)
+  assert.equal(data.decisions[0].state, 'open')
+  assert.equal(data.decisions[0].owed.length, 999)
+  assert.equal(data.proposals.filter(p => !p.superseded).length, 1)
+  assert.ok(Date.now() - started < 10000)
 })
