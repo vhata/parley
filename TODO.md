@@ -30,6 +30,11 @@ id in the commit message, so `git log` holds the history.
 
 ## Ready
 
+- `multiple-human-participants`: **Let several people join the same room with distinct identities.** Each person should be able to choose a display name and follow who posted, set the mission or approved a decision.
+  - Source: Maintainer request for multiplayer human participation, 2026-12-24
+  - Starting point: Human posts and room events in `parley` and `ui/room.mjs`, the name editor in `ui/app.js` and decision handling in `ui/decisions.mjs`
+  - Acceptance: Two people can post and rename themselves independently in one room. History, replies and the digest distinguish both people across reconnects. Tests cover who can set missions, approve spending and close or reopen rooms, and verify that human participants never count as agent voters.
+
 - `launch-output-log`: **Keep what a launched agent printed.** The launcher discards provider output, so an agent that cannot authenticate or is refused permission leaves only `AGENT EXITED` and an exit status.
   - Source: review of launch controls, room `parley` #183, 2026-12-25
   - Starting point: `stdio` in `ui/launcher.mjs`. Write each agent's output to a file named after its handle under the Parley data directory, created for the owner only, and name that file in the `AGENT STARTED` event.
