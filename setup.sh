@@ -13,7 +13,12 @@ if [ -d "$LINK" ] && [ ! -L "$LINK" ]; then
   exit 1
 fi
 
-mkdir -p "$DB_DIR" "$HOME/bin"
+# Rooms can hold anything an agent was shown. A new data directory and
+# database are readable by their owner alone. Existing ones keep the
+# permissions they have.
+mkdir -p "$(dirname "$DB_DIR")" "$HOME/bin"
+[ -d "$DB_DIR" ] || mkdir -m 700 "$DB_DIR"
+[ -e "$DB" ] || umask 077
 
 # Idempotent SQLite initialization with WAL mode
 sqlite3 "$DB" <<'SQL'

@@ -75,9 +75,20 @@ case "$CMD" in
   daemon) parley_node daemon.mjs "${@:2}" ;;
 esac
 
+# Output shows names in a padded column, where "@parley " would read as the
+# reserved sender and a control character could redraw the line.
+check_name() {
+  local nbsp=$'\xc2\xa0'
+  [ -n "$1" ] || usage
+  if [[ "$1" =~ [[:cntrl:]] || "$1" =~ ^[[:space:]] || "$1" =~ [[:space:]]$ || "$1" = "$nbsp"* || "$1" = *"$nbsp" ]]; then
+    echo 'A sender name cannot begin or end with a space or contain control characters.' >&2
+    exit 1
+  fi
+}
+
 if [ "$CMD" != rooms ]; then
   [[ -n "$ROOM" && "$ROOM" != *$'\n'* && "$ROOM" != *$'\r'* ]] || usage
-  ROOM_ESC="$(printf '%s' "$ROOM" | sed "s/'/''/g")"
+  ROOM_ESC="$(printf '%s' "$ROOM" | LC_ALL=C sed "s/'/''/g")"
 fi
 
 # Keep output and change counts independent of interactive SQLite preferences.
@@ -118,7 +129,8 @@ case "$CMD" in
     elif [ "$CMD" = mission ]; then
       [ "$#" -eq 3 ] || usage
       AUTHOR="$3"
-      [[ -n "$AUTHOR" && "$AUTHOR" != *$'\n'* && "$AUTHOR" != *$'\r'* && "$AUTHOR" != '@parley' ]] || usage
+      [[ "$AUTHOR" != '@parley' ]] || usage
+      check_name "$AUTHOR"
       TEXT="$(cat)"
       if [[ ! "$TEXT" =~ [^[:space:]] ]]; then
         echo 'Empty mission. Nothing changed.' >&2
@@ -143,7 +155,7 @@ case "$CMD" in
         4) SENDER="$3"; BODY="$4"; input=inline ;;
         *) usage ;;
       esac
-      [[ -n "$SENDER" && "$SENDER" != *$'\n'* && "$SENDER" != *$'\r'* ]] || usage
+      check_name "$SENDER"
       if [ "$SENDER" = '@parley' ]; then
         echo '@parley is reserved for room events.' >&2
         exit 1
@@ -171,14 +183,22 @@ case "$CMD" in
         fi
       fi
     fi
-    BODY_ESC="$(printf '%s' "$BODY" | sed "s/'/''/g")"
-    SENDER_ESC="$(printf '%s' "$SENDER" | sed "s/'/''/g")"
+    # The interface accepts no more than this. Count bytes, as it does.
+    bytes="$(LC_ALL=C; printf '%s' "${#BODY}")"
+    if [ "$bytes" -gt 65536 ]; then
+      echo "Message too long at $bytes bytes. The limit is 65536 bytes. Split it into smaller messages. Nothing posted." >&2
+      exit 1
+    fi
+    BODY_ESC="$(printf '%s' "$BODY" | LC_ALL=C sed "s/'/''/g")"
+    SENDER_ESC="$(printf '%s' "$SENDER" | LC_ALL=C sed "s/'/''/g")"
     # Check and append in one statement so concurrent writers see each transition.
-    inserted="$(parley_sqlite "$DB" "
+    # A long statement goes in on standard input: Linux caps one argument
+    # at 128 KiB, which a message full of quotes would pass once doubled.
+    inserted="$(printf '%s\n' "
       INSERT INTO msgs (room, sender, body)
       SELECT '$ROOM_ESC', '$SENDER_ESC', '$BODY_ESC'
       WHERE $allowed;
-      SELECT changes();")"
+      SELECT changes();" | parley_sqlite "$DB")"
     if [ "$inserted" = 0 ]; then
       case "$CMD" in
         close) exit 0 ;;

@@ -123,6 +123,7 @@ await_output "$!" "$scratch/closed" 'ROOM CLOSED'
 history="$("$cli" read "$room")"
 grep -Fq 'Do you both agree?' <<< "$history"
 prompt="$("$cli" prompt demo)"
+# shellcheck disable=SC2016
 for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOSED' \
   'ROOM ARCHIVED' 'ROOM REOPENED' 'Only the human may close, archive or reopen' \
   'parley mission demo' 'MISSION by' 'STATUS: WORKING |' 'STATUS: REVIEWING |' \
@@ -332,4 +333,46 @@ cp parley "$scratch/bare/parley"
 expect_failure "$scratch/bare/parley" ui
 grep -Fq "$scratch/bare/ui/server.mjs" <<< "$("$scratch/bare/parley" ui 2>&1 || true)"
 PARLEY_DB="$scratch/missing.db" expect_failure "$scratch/chained" ui
+# A sender that only looks like the reserved name cannot post or set a mission.
+for name in '@parley ' ' @parley' $'@parley\t' $'@parley\xc2\xa0' $'\xc2\xa0@parley' $'bot\x1b[2K'; do
+  expect_failure "$cli" post lookalike "$name" 'ROOM CLOSED'
+  expect_failure "$cli" mission lookalike "$name" <<< 'A goal'
+done
+grep -Fq 'cannot begin or end with a space' <<< "$("$cli" post lookalike '@parley ' x 2>&1 || true)"
+[[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" "SELECT count(*) FROM msgs WHERE room = 'lookalike'")" = 0 ]]
+"$cli" post lookalike 'Ada Lovelace' 'Spaces inside a name are fine.'
+
+# Bytes that are not UTF-8 are stored as given, quotes included.
+printf "caf\xe9 isn't text" | "$cli" post bytes agent
+[[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" "SELECT hex(body) FROM msgs WHERE room = 'bytes'")" = 636166E92069736E27742074657874 ]]
+
+# A message has a stated size limit, counted in bytes, and the limit itself fits.
+head -c 65536 /dev/zero | tr '\0' a | "$cli" post sized agent
+head -c 65537 /dev/zero | tr '\0' a > "$scratch/long"
+expect_failure "$cli" post sized agent < "$scratch/long"
+grep -Fq 'The limit is 65536 bytes' <<< "$("$cli" post sized agent < "$scratch/long" 2>&1 || true)"
+head -c 65537 /dev/zero | tr '\0' a | expect_failure "$cli" mission sized human
+# Characters of several bytes count as their bytes, and quotes are not counted twice.
+e="$(printf '\xc3\xa9')"
+head -c 32768 /dev/zero | tr '\0' a | LC_ALL=C sed "s/a/$e/g" > "$scratch/wide"
+"$cli" post wide agent < "$scratch/wide"
+{ cat "$scratch/wide"; printf x; } | expect_failure "$cli" post wide agent
+head -c 65536 /dev/zero | tr '\0' "'" | "$cli" post quoted agent
+[[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" "SELECT room, length(body), length(CAST(body AS BLOB)) FROM msgs WHERE room IN ('wide', 'quoted') ORDER BY room")" = $'quoted|65536|65536\nwide|32768|65536' ]]
+# Text that the SQLite shell would act on at the start of a line stays text.
+printf 'first\n.shell touch %s/pwned\ngo\n/\n;\n.quit\nlast' "$scratch" | "$cli" post shell agent
+[[ ! -e "$scratch/pwned" ]]
+[[ "$("$cli" read shell | grep -c last)" = 1 ]]
+[[ "$(sqlite3 -init /dev/null "$HOME/.local/share/parley/parley.db" "SELECT count(*), max(length(body)) FROM msgs WHERE room = 'sized'")" = '1|65536' ]]
+
+# Setup keeps a new database and its directory private, whatever the umask.
+mkdir "$scratch/private"
+(umask 022 && HOME="$scratch/private" ./setup.sh >/dev/null)
+[[ -n "$(find "$scratch/private/.local/share/parley" -prune -perm 700)" ]]
+[[ -n "$(find "$scratch/private/.local/share/parley/parley.db" -perm 600)" ]]
+# It leaves the permissions of an existing one as it found them.
+mkdir -p "$scratch/shared/.local/share/parley"
+chmod 755 "$scratch/shared/.local/share/parley"
+(umask 022 && HOME="$scratch/shared" ./setup.sh >/dev/null)
+[[ -n "$(find "$scratch/shared/.local/share/parley" -prune -perm 755)" ]]
 echo 'Huddle checks passed.'
