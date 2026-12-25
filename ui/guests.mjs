@@ -4,8 +4,7 @@ import { InputError, validateRoom } from './room.mjs'
 const key = authorization => createHash('sha256').update(authorization).digest('hex')
 
 // Credentials last for this server run. Only the handle goes in the log.
-export function guestAccess(db) {
-  const active = new Map()
+export function guestAccess(db, active = new Map()) {
   // Another UI on the same database can replace a link. Only the latest
   // invitation for that handle is valid, irrespective of which UI issued it.
   function lookup(id) {

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 
-const usage = 'Usage: parley daemon start [ROOM] [--dir PATH] [--port N] [--guest-port N] [--allow-agents] | status | stop'
+const usage = 'Usage: parley daemon start [ROOM] [--dir PATH] [--port N] [--guest-port N] [--allow-agents] | status | restart | stop'
 const [action, ...args] = process.argv.slice(2)
 const stopped = 'Parley UI is not running for this database.'
 
@@ -84,10 +84,9 @@ async function serve(directory) {
   }
 
   process.chdir(project)
-  process.argv.splice(2, 1) // leave the same arguments as a foreground UI
-  const { server, token, stop } = await import('./server.mjs')
-  const link = 'http://127.0.0.1:' + server.address().port + '/#' + token
-  let stopping = false
+  const { dashboard } = await import('./restart.mjs')
+  const { link, restart, stop } = await dashboard(args)
+  let stopping = false, restarting = false
   const control = createServer({ allowHalfOpen: true }, socket => {
     socket.on('error', () => {})
     socket.setTimeout(3000, () => socket.destroy())
@@ -96,9 +95,23 @@ async function serve(directory) {
       command += data
       if (command.length > 6) socket.destroy()
     })
-    socket.once('end', () => {
+    socket.once('end', async () => {
       if (stopping) return socket.destroy()
       if (command === 'status') return socket.end(link)
+      if (restarting) return socket.end('Restart already in progress.')
+      if (command === 'reload') {
+        restarting = true
+        socket.setTimeout(0)
+        try {
+          await restart()
+          socket.end('Restarted Parley UI. Refresh your open tabs.')
+        } catch (error) {
+          socket.end('Restart failed. The previous UI is still running. ' + error.message)
+        } finally {
+          restarting = false
+        }
+        return
+      }
       if (command !== 'stop') return socket.destroy()
       stopping = true
       // libuv removes a bound socket by its original, relative name.
@@ -146,8 +159,8 @@ async function start() {
 async function request(directory) {
   process.chdir(directory)
   const client = connect(socketName)
-  client.setTimeout(3000, () => client.destroy(new Error('UI control timed out.')))
-  client.end(action)
+  client.setTimeout(action === 'restart' ? 15000 : 3000, () => client.destroy(new Error('UI control timed out.')))
+  client.end(action === 'restart' ? 'reload' : action)
   let reply = ''
   try {
     for await (const chunk of client) reply += chunk
@@ -159,6 +172,10 @@ async function request(directory) {
   }
   if (action === 'status' && /^http:\/\/127\.0\.0\.1:\d+\/#\w{64}$/.test(reply)) display(reply)
   else if (action === 'stop' && reply === 'Stopped Parley UI.') console.log(reply)
+  else if (action === 'restart' && reply.startsWith('Restarted Parley UI.')) console.log(reply)
+  else if (action === 'restart' && !reply)
+    throw new Error('This older daemon cannot restart in place. Run parley daemon stop, then parley daemon start with your usual options. Reissue guest links after this one-time upgrade.')
+  else if (reply.startsWith('Restart')) throw new Error(reply)
   else throw new Error('Unexpected UI control response.')
 }
 
@@ -167,7 +184,7 @@ try {
     process.stderr.on('error', () => {}) // the starting terminal has disconnected
     await serve(controlDirectory())
   } else if (action === 'start') await start()
-  else if (['status', 'stop'].includes(action) && !args.length) await request(controlDirectory())
+  else if (['status', 'restart', 'stop'].includes(action) && !args.length) await request(controlDirectory())
   else throw new Error(usage)
 } catch (error) {
   console.error(error.message)

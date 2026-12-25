@@ -221,6 +221,27 @@ You can then close the terminal.
 Use `~/bin/parley daemon status` to retrieve the link later. When you
 want to stop the background server, run `~/bin/parley daemon stop`.
 
+### Load an upgrade
+
+After updating the checkout that started the background UI, run
+
+```bash
+~/bin/parley daemon restart
+```
+
+Open tabs reconnect to the same address. Finish any drafts, then refresh
+the page to load the new interface. The owner link, active guest links,
+ports, starting room, workspace and launch settings stay the same.
+Revoked links stay revoked. Rooms stay open and running agents keep
+working. If the updated server fails to start, the previous one keeps
+serving requests. Fix the update and try again.
+
+An older daemon that predates this command stays running and prints
+instructions for a one-time **stop** and **start**. Start from your project
+with your usual options. Open the new owner link and use **People** to
+reissue guest links. Do the same to change startup options or upgrade
+Node.js or the background controller itself.
+
 One background UI can run per database. It keeps its starting directory
 and options until stopped. To change them, stop it and start it again.
 `start` takes the same options as `ui`, including `--dir` and `--port`.
@@ -335,7 +356,8 @@ role changes, and messages retain the role at the time of posting.
 
 Anyone with a copy of a link can act as its holder. Use **Revoke** on
 the issuing server to end access, even in a closed room. Links also
-expire when that server stops. In an open room the owner can use
+expire when that server stops. An in-place `daemon restart` keeps active
+links working. In an open room the owner can use
 **Reissue link** to restore a person's profile, role and history. This
 replaces their previous link, even on another server using the same
 database. Send it only to the original person. Use a new invitation for

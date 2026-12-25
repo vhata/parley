@@ -38,8 +38,9 @@ async function start() {
   return { db, dir, port, guestPort, initial, allowAgents: values['allow-agents'] }
 }
 const { db, dir, port, guestPort, initial, allowAgents } = await start().catch(fail)
-const guests = guestAccess(db)
-const token = randomBytes(32).toString('hex')
+const active = new Map()
+const guests = guestAccess(db, active)
+let token = randomBytes(32).toString('hex')
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/logo.png', ['../assets/logo.png', 'image/png']],
@@ -187,17 +188,64 @@ async function listen(port) {
   return server
 }
 
-const server = await listen(port)
-const hostOrigin = loopbackOrigin(server.address().port)
-const guestServer = guestPort === undefined ? server : await listen(Number(guestPort))
-const guestOrigin = loopbackOrigin(guestServer.address().port)
-console.log(`Open ${hostOrigin}/#${token}\nKeep this local link private. Press Ctrl+C to stop.`)
-
-function stop() {
-  for (const listener of new Set([server, guestServer])) {
-    listener.close()
-    listener.closeAllConnections()
+let hostOrigin, guestOrigin
+if (process.send) {
+  // The daemon owns both listening sockets. Only accepted connections
+  // and the in-memory session travel over its private child channel.
+  let paused = true, busy = 0, draining = false
+  function pauseWhenIdle() {
+    if (!draining || busy) return
+    paused = true
+    draining = false
+    process.send({ links: [...active] })
   }
+  const http = createServer(async (req, res) => {
+    // A client must not reuse an idle connection to a retired process.
+    res.setHeader('Connection', 'close')
+    if (paused) {
+      res.writeHead(503, { Connection: 'close' })
+      return res.end()
+    }
+    busy++
+    try { await serve(req, res) }
+    finally {
+      busy--
+      pauseWhenIdle()
+    }
+  })
+  process.on('disconnect', () => process.exit(0))
+  process.on('message', (message, socket) => {
+    if (message === 'connection') {
+      if (!socket) return // The client disconnected during transfer.
+      http.emit('connection', socket)
+      socket.resume()
+    } else if (message === 'pause') {
+      // Never miss a revocation or cut short an agent launch.
+      draining = true
+      pauseWhenIdle()
+    } else if (message === 'resume') {
+      draining = false
+      paused = false
+    } else if (message.type === 'session') {
+      hostOrigin = loopbackOrigin(message.port)
+      guestOrigin = loopbackOrigin(message.guestPort)
+      token = message.token
+      for (const [key, guest] of message.links) active.set(key, guest)
+      paused = false
+      process.send('ready')
+    }
+  })
+  // A different file at the same path must never inherit live credentials.
+  const identity = async path => {
+    const { dev, ino } = await stat(path, { bigint: true })
+    return dev + ':' + ino
+  }
+  process.send({ port, guestPort, dir, initial, allowAgents,
+    database: await identity(process.env.PARLEY_DB), workspace: await identity(dir) })
+} else {
+  const server = await listen(port)
+  hostOrigin = loopbackOrigin(server.address().port)
+  const guestServer = guestPort === undefined ? server : await listen(Number(guestPort))
+  guestOrigin = loopbackOrigin(guestServer.address().port)
+  console.log(`Open ${hostOrigin}/#${token}\nKeep this local link private. Press Ctrl+C to stop.`)
 }
-
-export { server, token, stop }

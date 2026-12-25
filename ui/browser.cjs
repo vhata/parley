@@ -15,10 +15,9 @@ async function checkRoomLinks(browser, cli, env) {
   const room = 'shared'
   execFileSync(join(__dirname, '../setup.sh'), { env })
   execFileSync(cli, ['post', room, 'human', 'Hello'], { env })
-  const server = spawn(cli, ['ui', room, '--dir', env.HOME, '--port', '0', '--guest-port', '0'],
-    { env, stdio: ['ignore', 'pipe', 'inherit'] })
+  const daemon = (...args) => execFileSync(cli, ['daemon', ...args], { env, encoding: 'utf8' })
+  const main = daemon('start', room, '--dir', env.HOME, '--port', '0', '--guest-port', '0').split(/\s+/)[1]
   try {
-    const main = (await once(server.stdout, 'data'))[0].toString().split(/\s+/)[1]
     const invite = async (link, role) => {
       const tab = await browser.newPage()
       tab.setDefaultTimeout(7500)
@@ -36,13 +35,24 @@ async function checkRoomLinks(browser, cli, env) {
       return { issued, tip }
     }
     const first = await invite(main, 'admin')
+    const owner = await browser.newPage()
+    owner.setDefaultTimeout(7500)
+    await owner.goto(main)
+    await owner.fill('#message', 'Draft before restart')
+    daemon('restart')
     const next = await invite(first.issued)
+    execFileSync(cli, ['post', room, 'Pip', 'Still here'], { env })
+    await owner.waitForSelector('article:has-text("Still here")')
+    assert.equal(await owner.inputValue('#message'), 'Draft before restart')
+    await owner.reload()
+    await owner.waitForSelector('article:has-text("Still here")')
+    await owner.close()
     assert.notEqual(new URL(main).origin, new URL(first.issued).origin)
     assert.equal(new URL(first.issued).origin, new URL(next.issued).origin)
     assert.match(next.tip, /encrypted.*guest port/)
     assert.doesNotMatch(next.tip, /this computer only/)
   } finally {
-    if (server.kill()) await once(server, 'exit')
+    daemon('stop')
   }
 }
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,6 +40,8 @@ test('daemon detaches, reports a live private link and stops only its own UI', {
   })
 
   assert.match(fails('status'), /not running/)
+  assert.match(fails('restart', 'extra'), /Usage/)
+  assert.match(fails('restart'), /not running/)
   assert.match(fails('stop', 'extra'), /Usage/)
   assert.match(fails('start', '--dir', 'absent'), /ENOENT/)
   assert.match(fails('start', '--port', '65536'), /Usage/)
@@ -78,7 +80,11 @@ test('daemon detaches, reports a live private link and stops only its own UI', {
   symlinkSync(db, env.PARLEY_DB)
   env.HOME = join(home, 'other')
   mkdirSync(env.HOME)
+  assert.match(ok('restart'), /Restarted/)
   assert.equal(ok('status'), result)
+  const after = await (await fetch(link.origin + '/state', { headers })).json()
+  assert.equal(after.room, room)
+  assert.equal(after.launchDir, undefined)
   assert.match(fails('start'), /already running/)
   assert.match(ok('stop'), /Stopped/)
   assert.equal(lstatSync(join(home, 'control.sock')).isFile(), true)
@@ -120,6 +126,21 @@ test('daemon detaches, reports a live private link and stops only its own UI', {
   assert.notEqual(guest.origin, newLink.origin)
   const readGuest = () => fetch(guest.origin + '/state', { headers: { authorization: 'Bearer ' + guest.hash.slice(1) } })
   assert.equal((await readGuest()).status, 200)
+  const other = new URL((await (await admin('/invite')).json()).link)
+  assert.equal((await fetch(newLink.origin + '/revoke', {
+    method: 'POST', headers: { authorization: 'Bearer ' + newLink.hash.slice(1), origin: newLink.origin },
+    body: JSON.stringify({ room, handle: 'Guest2' })
+  })).status, 200)
+  assert.match(ok('restart'), /Restarted/)
+  assert.equal(ok('status'), restarted)
+  const active = await (await readGuest()).json()
+  assert.equal(active.viewer.handle, 'Guest1')
+  assert.equal(active.room, room)
+  assert.equal(active.launchDir, undefined)
+  assert.equal((await fetch(guest.origin + '/state', { headers: { authorization: 'Bearer ' + other.hash.slice(1) } })).status, 403)
+  const owner = { authorization: 'Bearer ' + newLink.hash.slice(1) }
+  assert.equal((await fetch(guest.origin + '/state', { headers: owner })).status, 403)
+  assert.equal((await (await fetch(newLink.origin + '/state', { headers: owner })).json()).launchDir, realpathSync(home))
   ok('stop')
   await assert.rejects(readGuest())
   // The host can restore the identity after a restart, never the old secret.
@@ -141,4 +162,31 @@ test('daemon detaches, reports a live private link and stops only its own UI', {
   writeFileSync(path, String(process.pid))
   assert.match(fails('start'), /Unexpected file/)
   assert.equal(lstatSync(path).isFile(), true)
+})
+
+test('restart picks up changed dependencies and keeps serving through a broken update', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'parley-upgrade-'))
+  const env = { ...process.env, HOME: home, PARLEY_DB: join(home, '.local/share/parley/parley.db') }
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const run = (...args) => execFileSync(process.execPath, [join(home, 'ui/daemon.mjs'), ...args],
+    { cwd: home, env, encoding: 'utf8', stdio: 'pipe', timeout: 15000 })
+  t.after(() => {
+    try { run('stop') } finally { rmSync(home, { recursive: true, force: true }) }
+  })
+  execFileSync('./setup.sh', { cwd: root, env })
+  cpSync(join(root, 'ui'), join(home, 'ui'), { recursive: true })
+  const link = new URL(run('start', 'demo').split(/\s+/)[1])
+  const headers = { authorization: 'Bearer ' + link.hash.slice(1) }
+  const state = async () => (await fetch(link.origin + '/state', { headers })).json()
+  const source = join(home, 'ui/room.mjs')
+  const before = readFileSync(source, 'utf8')
+  writeFileSync(source, 'throw new Error("Incomplete update")')
+  assert.throws(() => run('restart'), /Restart failed/)
+  assert.equal((await state()).room, 'demo')
+  const sentinel = join(home, 'loaded')
+  writeFileSync(source, before + '\nimport { writeFileSync } from "node:fs"; writeFileSync("loaded", "updated")\n')
+  assert.match(run('restart'), /Restarted/)
+  assert.equal(readFileSync(sentinel, 'utf8'), 'updated')
+  assert.match(run('restart'), /Restarted/)
+  assert.equal((await state()).room, 'demo')
 })

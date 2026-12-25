@@ -243,6 +243,7 @@ for phrase in 'SATISFIED #N' 'CONCERNS #N' 'parley wait demo LAST_ID' 'ROOM CLOS
   'parley decide demo' 'Do not ask people to type protocol markers' 'feedback only' \
   'Viewers can only read' 'invite or revoke participants and viewers' 'restore identities or grant admin' \
   'Give the wait the longest time limit your tool allows' 'resume waiting from the same ID and post nothing about it' \
+  'A UI daemon restart leaves the room and your wait intact.' \
   'Stay in the huddle until the owner or an admin closes it' 'Do not end your turn while waiting'; do
   grep -Fq "$phrase" <<< "$prompt"
 done
